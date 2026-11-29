@@ -73,6 +73,7 @@ class FeatureDefinition:
     category: str
     default: bool = True
     inverted: bool = False
+    webui_template: str = ""
 
 
 FEATURES = (
@@ -88,13 +89,35 @@ FEATURES = (
     FeatureDefinition("群管指令", "enable_group_admin_commands", "管理权限"),
     FeatureDefinition("入群申请通知", "enable_join_notice", "入群管理"),
     FeatureDefinition("入群申请审批", "enable_join_reply_review", "入群管理"),
-    FeatureDefinition("成员进群通知", "enable_member_join_notice", "成员管理"),
-    FeatureDefinition("成员退群通知", "enable_member_leave_notice", "成员管理"),
+    FeatureDefinition(
+        "成员进群通知",
+        "enable_member_join_notice",
+        "成员管理",
+        webui_template="成员进退群通知 → 成员进群欢迎模板",
+    ),
+    FeatureDefinition(
+        "成员退群通知",
+        "enable_member_leave_notice",
+        "成员管理",
+        webui_template="成员进退群通知 → 成员退群通知模板",
+    ),
     FeatureDefinition(
         "入群关键词审批", "enable_join_keyword_review", "入群管理", default=False
     ),
-    FeatureDefinition("违禁词禁言", "enable_keyword_mute", "发言管理", default=False),
-    FeatureDefinition("违禁词撤回", "enable_keyword_recall", "发言管理", default=False),
+    FeatureDefinition(
+        "违禁词禁言",
+        "enable_keyword_mute",
+        "发言管理",
+        default=False,
+        webui_template="关键词管理 → 违禁词禁言提示",
+    ),
+    FeatureDefinition(
+        "违禁词撤回",
+        "enable_keyword_recall",
+        "发言管理",
+        default=False,
+        webui_template="关键词管理 → 违禁词撤回提示",
+    ),
     FeatureDefinition("踢人指令", "enable_kick_command", "成员管理"),
     FeatureDefinition("群主/管理员可踢人", "allow_native_admin_kick", "管理权限"),
     FeatureDefinition(
@@ -120,7 +143,13 @@ FEATURES = (
     FeatureDefinition(
         "严格工具权限", "strict_llm_permissions", "AI 工具", default=False
     ),
-    FeatureDefinition("进群验证", "enable_join_verify", "入群管理", default=False),
+    FeatureDefinition(
+        "进群验证",
+        "enable_join_verify",
+        "入群管理",
+        default=False,
+        webui_template="进群验证 → 验证题目模板",
+    ),
     FeatureDefinition("LLM禁言工具", "enable_mute_tool", "AI 工具"),
     FeatureDefinition("LLM解禁工具", "enable_unmute_tool", "AI 工具"),
     FeatureDefinition("LLM禁言状态工具", "enable_mute_status_tool", "AI 工具"),
@@ -220,14 +249,14 @@ def format_feature_status(
         if feature.category == page:
             enabled = values[feature.name]
             action = "关闭" if enabled else "开启"
-            rows.append(
-                feature.name
-                + "　"
-                + link(
-                    "已开启" if enabled else "已关闭",
-                    f"群管功能 {feature.name} {action}",
-                )
+            status = link(
+                "已开启" if enabled else "已关闭",
+                f"群管功能 {feature.name} {action}",
             )
+            row = f"{feature.name}　{status}"
+            if feature.webui_template:
+                row += f"  \n> 可在 WebUI「{feature.webui_template}」自定义文案。"
+            rows.append(row)
     return "\n\n".join(
         [f"## {page}", *rows, f"> 当前配置：{scope}", link("返回首页", "群管功能")]
     )
