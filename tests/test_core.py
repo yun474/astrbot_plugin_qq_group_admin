@@ -556,9 +556,9 @@ class CoreTests(unittest.TestCase):
 
     def test_group_admin_help_uses_configured_default(self) -> None:
         text = format_group_admin_help("3分")
-        self.assertIn("# 🛡️ QQ 群管帮助", text)
-        self.assertIn("默认 **3分**", text)
-        self.assertIn("`解禁 @用户`", text)
+        self.assertIn("## 群管帮助", text)
+        self.assertIn("默认禁言 3分", text)
+        self.assertIn("`解禁 @成员`", text)
         self.assertIn("`禁言状态`", text)
 
     def test_format_mute_status_contains_rules_and_member(self) -> None:
@@ -753,20 +753,26 @@ class CoreTests(unittest.TestCase):
 
     def test_feature_status_uses_fill_only_qq_inline_commands(self) -> None:
         values = {feature.name: True for feature in FEATURES}
-        markdown = format_feature_status(values, per_group=True)
+        markdown = format_feature_status(
+            values, group_umo="bot:GroupMessage:g", per_group=True
+        )
 
-        self.assertIn("当前配置：**分群**", markdown)
+        self.assertIn("> 当前配置：分群", markdown)
         self.assertIn("[成员管理]", markdown)
         self.assertNotIn("禁言指令", markdown)
-        page = format_feature_status(values, per_group=True, page="成员管理")
-        self.assertIn("禁言指令：[已开启]", page)
+        page = format_feature_status(
+            values, group_umo="bot:GroupMessage:g", per_group=True, page="成员管理"
+        )
+        self.assertIn("禁言指令　[已开启]", page)
         self.assertIn("command=%E7%BE%A4%E7%AE%A1%E5%8A%9F%E8%83%BD", markdown)
         self.assertNotIn("command=%2F", markdown)
         self.assertIn("&enter=false&reply=false", markdown)
         self.assertNotIn("/群管功能 禁言指令 关闭", markdown)
 
-        global_markdown = format_feature_status(values, per_group=False)
-        self.assertIn("当前配置：**全局**", global_markdown)
+        global_markdown = format_feature_status(
+            values, group_umo="bot:GroupMessage:g", per_group=False
+        )
+        self.assertIn("> 当前配置：全局", global_markdown)
         self.assertIn("mqqapi://", global_markdown)
         self.assertNotIn("填入", global_markdown)
 

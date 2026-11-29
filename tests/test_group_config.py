@@ -92,6 +92,41 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded["group_management"]["groups"], [])
         self.assertEqual(backup.read_bytes(), original_backup)
 
+    def test_keyword_notices_can_be_overridden_independently_per_group(self):
+        self.migrate()
+        global_words = self.store.data["global_settings"]["keyword_settings"]
+        global_words.update(
+            keyword_mute_notice="全局禁言", keyword_recall_notice="全局撤回"
+        )
+        for key, value in (
+            ("keyword_mute_notice", ""),
+            ("keyword_recall_notice", "本群撤回"),
+        ):
+            self.store.set_value("p:GroupMessage:g", "keyword_settings", key, value)
+            self.assertEqual(self.plugin._event_setting(self.event(), key), value)
+            self.assertEqual(
+                self.plugin._event_setting(self.event(group="other"), key),
+                global_words[key],
+            )
+
+    async def test_keyword_threshold_menu_and_dashboard_share_group_values(self):
+        self.migrate()
+        event = self.event()
+        for name, key, limit in (
+            ("禁言触发次数", "keyword_mute_threshold", 3),
+            ("踢出触发次数", "keyword_kick_threshold", 5),
+        ):
+            await self.command(event, name, "设置", str(limit))
+            self.assertEqual(self.plugin._event_setting(event, key), limit)
+            self.assertEqual(
+                self.plugin._event_setting(self.event(group="another"), key), 1
+            )
+            await self.command(event, name, "设置", "0")
+            self.assertEqual(self.plugin._event_setting(event, key), limit)
+            self.assertNotIn(name, self.plugin._feature_page(event, "发言管理"))
+            results = [r async for r in self.plugin.group_admin_help(event, "处罚次数")]
+            self.assertIn(f"{name}　[{limit}]", results[0].chain[0].text)
+
     def test_flat_v0_migration_keeps_nondefault_values(self):
         self.path.write_text(
             json.dumps({"enable_mute_command": False, "default_mute_duration": "19分"}),
@@ -159,9 +194,13 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value=[]),
             ),
         ):
+            # 旧版在唤醒阶段隔离会话，新版在事件总线隔离。
+            isolate = getattr(EventBus, "_apply_session_isolation", None)
             for event in events:
-                EventBus._apply_session_isolation(None, event, stage.ctx.astrbot_config)
+                if isolate is not None:
+                    isolate(None, event, stage.ctx.astrbot_config)
                 await stage.process(event)
+                self.assertNotEqual(event.get_session_id(), event.get_group_id())
         await self.command(events[0], "入群关键词审批", "开启")
         self.assertTrue(
             self.plugin._event_feature_setting(
