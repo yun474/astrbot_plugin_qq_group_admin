@@ -31,10 +31,10 @@ from .settings_menu import (
     KEYWORD_VALUES,
     WORD_LISTS,
     PAGES,
-    WORD_PAGES,
+    PAGE_ALIASES,
     link,
-    keyword_summary,
-    verify_summary,
+    rule_page_for,
+    rule_summary,
     word_page,
 )
 from .verify_flow import JoinVerifier
@@ -85,47 +85,47 @@ FEATURES = (
         inverted=True,
     ),
     FeatureDefinition("禁言状态指令", "enable_mute_status_command", "成员管理"),
-    FeatureDefinition("群管指令", "enable_group_admin_commands", "群信息与权限"),
-    FeatureDefinition("入群申请通知", "enable_join_notice", "入群审批"),
-    FeatureDefinition("入群申请审批", "enable_join_reply_review", "入群审批"),
-    FeatureDefinition("成员进群通知", "enable_member_join_notice", "通知设置"),
-    FeatureDefinition("成员退群通知", "enable_member_leave_notice", "通知设置"),
+    FeatureDefinition("群管指令", "enable_group_admin_commands", "管理权限"),
+    FeatureDefinition("入群申请通知", "enable_join_notice", "入群管理"),
+    FeatureDefinition("入群申请审批", "enable_join_reply_review", "入群管理"),
+    FeatureDefinition("成员进群通知", "enable_member_join_notice", "成员管理"),
+    FeatureDefinition("成员退群通知", "enable_member_leave_notice", "成员管理"),
     FeatureDefinition(
-        "入群关键词审批", "enable_join_keyword_review", "入群审批", default=False
+        "入群关键词审批", "enable_join_keyword_review", "入群管理", default=False
     ),
     FeatureDefinition("违禁词禁言", "enable_keyword_mute", "发言管理", default=False),
     FeatureDefinition("违禁词撤回", "enable_keyword_recall", "发言管理", default=False),
     FeatureDefinition("踢人指令", "enable_kick_command", "成员管理"),
-    FeatureDefinition("群主/管理员可踢人", "allow_native_admin_kick", "群信息与权限"),
+    FeatureDefinition("群主/管理员可踢人", "allow_native_admin_kick", "管理权限"),
     FeatureDefinition(
-        "插件群管可踢人", "allow_plugin_admin_kick", "群信息与权限", default=False
+        "插件群管可踢人", "allow_plugin_admin_kick", "管理权限", default=False
     ),
     FeatureDefinition("违禁词踢人", "enable_keyword_kick", "发言管理", default=False),
     FeatureDefinition(
         "关键词踢人通知", "enable_keyword_kick_notice", "发言管理", default=False
     ),
-    FeatureDefinition("LLM踢人工具", "enable_kick_tool", "LLM工具", default=False),
+    FeatureDefinition("LLM踢人工具", "enable_kick_tool", "AI 工具", default=False),
     FeatureDefinition(
         "群主增删群管",
         "allow_group_owner_manage_plugin_admins",
-        "群信息与权限",
+        "管理权限",
         default=False,
     ),
     FeatureDefinition(
         "管理员增删群管",
         "allow_group_admin_manage_plugin_admins",
-        "群信息与权限",
+        "管理权限",
         default=False,
     ),
     FeatureDefinition(
-        "严格工具权限", "strict_llm_permissions", "LLM工具", default=False
+        "严格工具权限", "strict_llm_permissions", "AI 工具", default=False
     ),
-    FeatureDefinition("进群验证", "enable_join_verify", "进群验证", default=False),
-    FeatureDefinition("LLM禁言工具", "enable_mute_tool", "LLM工具"),
-    FeatureDefinition("LLM解禁工具", "enable_unmute_tool", "LLM工具"),
-    FeatureDefinition("LLM禁言状态工具", "enable_mute_status_tool", "LLM工具"),
-    FeatureDefinition("LLM申请列表工具", "enable_join_list_tool", "LLM工具"),
-    FeatureDefinition("LLM申请审批工具", "enable_join_review_tool", "LLM工具"),
+    FeatureDefinition("进群验证", "enable_join_verify", "入群管理", default=False),
+    FeatureDefinition("LLM禁言工具", "enable_mute_tool", "AI 工具"),
+    FeatureDefinition("LLM解禁工具", "enable_unmute_tool", "AI 工具"),
+    FeatureDefinition("LLM禁言状态工具", "enable_mute_status_tool", "AI 工具"),
+    FeatureDefinition("LLM申请列表工具", "enable_join_list_tool", "AI 工具"),
+    FeatureDefinition("LLM申请审批工具", "enable_join_review_tool", "AI 工具"),
 )
 FEATURES_BY_NAME = {feature.name: feature for feature in FEATURES}
 
@@ -204,34 +204,33 @@ def format_feature_status(
     values: dict[str, bool],
     *,
     per_group: bool,
+    group_umo: str,
     page: str = "",
 ) -> str:
-    lines = [
-        f"# 🛡️ {page or '群管功能'}",
-        "",
-        f"当前配置：**{'分群' if per_group else '全局'}**",
-        "",
-    ]
+    scope = "分群" if per_group else "全局"
     if not page:
-        for index in range(0, len(PAGES), 2):
-            lines.append(
-                " · ".join(
-                    link(name, f"群管功能 {name}") for name in PAGES[index : index + 2]
+        rows = [
+            link(name, "群管功能 " + name.replace(" ", "")) + "　　" + description
+            for name, description in PAGES.items()
+        ]
+        footer = f"本群UMO：`{group_umo}`  \n> 当前配置：{scope}"
+        return "\n\n".join(["## 群管功能", *rows, footer])
+    rows = []
+    for feature in FEATURES:
+        if feature.category == page:
+            enabled = values[feature.name]
+            action = "关闭" if enabled else "开启"
+            rows.append(
+                feature.name
+                + "　"
+                + link(
+                    "已开启" if enabled else "已关闭",
+                    f"群管功能 {feature.name} {action}",
                 )
             )
-        return "\n".join(lines)
-    for feature in FEATURES:
-        if feature.category != page:
-            continue
-        enabled = values[feature.name]
-        status = "已开启" if enabled else "已关闭"
-        next_action = "关闭" if enabled else "开启"
-        lines.append(
-            f"{feature.name}："
-            + link(status, f"群管功能 {feature.name} {next_action}")
-            + "  "
-        )
-    return "\n".join(lines)
+    return "\n\n".join(
+        [f"## {page}", *rows, f"> 当前配置：{scope}", link("返回首页", "群管功能")]
+    )
 
 
 def intent_value(value: Any) -> int:
@@ -402,44 +401,23 @@ def format_mute_status(result: dict[str, Any]) -> str:
 
 
 def format_group_admin_help(default_duration: str) -> str:
-    return (
-        "# 🛡️ QQ 群管帮助\n\n"
-        "@机器人后直接发送下列指令，无需添加 `/`；也可使用 AstrBot 中配置的唤醒词。\n\n"
-        "## 成员管理\n\n"
-        "> `禁言 @用户 [时间]`  \n"
-        f"> 禁言成员；不填时间默认 **{default_duration}**\n\n"
-        "> `解禁 @用户`  \n"
-        "> 解除成员禁言\n\n"
-        "> `禁言状态`  \n"
-        "> 查看全员禁言规则及被禁言成员\n\n"
-        "> `踢出 @用户` / `踢人 @用户`  \n"
-        "> 移出成员，使用权限可分别配置\n\n"
-        "## 群管管理\n\n"
-        "> `添加群管 @用户`  \n"
-        "> 添加本群插件群管；默认仅 AstrBot 管理员可用\n\n"
-        "> `删除群管 @用户`  \n"
-        "> 删除本群插件群管；可在配置中授权 QQ 群主或群管理员\n\n"
-        "> `群管列表`  \n"
-        "> 查看本群群管\n\n"
-        "> `群管功能`  \n"
-        "> 查看功能开关；点击蓝色状态填入切换指令，发送后生效\n\n"
-        "## 时间格式\n\n"
-        "支持 `30秒`、`10分`、`2小时`、`1天2小时`  \n"
-        "纯数字按分钟处理，例如 `30` 表示 **30分钟**\n\n"
-        "## 入群审批\n\n"
-        "点击申请通知下方的同意 / 拒绝按钮，直接完成审批。\n\n"
-        "第一行「群管同意 / 群管拒绝」：QQ 群主、QQ 群管理员可操作。\n\n"
-        "第二行「授权同意 / 授权拒绝」：发卡时的 AstrBot 管理员和本群插件群管可操作，点击时会再次检查授权。\n\n"
-        "拒绝并填写理由时，可引用申请通知回复 `拒绝 理由`。\n\n"
-        "## 进群验证\n\n"
-        "> `验证列表`  \n"
-        "> 查看本群未完成验证的成员\n\n"
-        "> `验证放行 @用户`  \n"
-        "> 跳过验证；验证失败被禁言的成员会同时解禁\n\n"
-        "> `重新验证 @用户`  \n"
-        "> 重新出题，答错次数清零\n\n"
-        "---\n\n"
-        "💡 AstrBot 管理员拥有全局权限；插件群管和 QQ 群主/管理员拥有本群普通群管权限。"
+    navigation = "　".join(
+        (
+            link("功能开关", "群管功能"),
+            link("规则设置", "群管帮助 规则设置"),
+            link("权限说明", "群管帮助 权限说明"),
+        )
+    )
+    return "\n\n".join(
+        (
+            "## 群管帮助",
+            f"**成员处置**　默认禁言 {default_duration}  \n"
+            "`禁言 @成员 10分`　`解禁 @成员`  \n`踢出 @成员`　`禁言状态`",
+            "**入群审批**  \n点申请卡片同意或拒绝。填写理由时，引用卡片回复 `拒绝 理由`。",
+            "**进群验证**  \n`验证列表`　`验证放行 @成员`　`重新验证 @成员`",
+            "**群管名单**  \n`群管列表`　`添加群管 @成员`　`删除群管 @成员`",
+            navigation,
+        )
     )
 
 
@@ -1703,18 +1681,51 @@ class QQGroupAdminPlugin(Star):
         yield event.plain_result(content)
 
     @filter.command("群管帮助")
-    async def group_admin_help(self, event: AstrMessageEvent) -> None:
+    async def group_admin_help(self, event: AstrMessageEvent, page: str = "") -> None:
         if not self._is_qq_group(event):
             yield event.plain_result("该指令仅支持已启用的 QQ 官方机器人群聊。")
             return
         if not self._event_feature_setting(event, "enable_group_admin_commands"):
             return
-        default_duration = str(
-            self._event_setting(event, "default_mute_duration", "1分") or "1分"
-        )
-        yield event.plain_result(
-            format_group_admin_help(default_duration)
-        ).use_markdown(True)
+        if not page:
+            duration = str(
+                self._event_setting(event, "default_mute_duration", "1分") or "1分"
+            )
+            content = format_group_admin_help(duration)
+        elif page == "权限说明":
+            content = (
+                "## 权限说明\n\n"
+                "**全局配置**　AstrBot 管理员可修改。\n\n"
+                "**本群管理**　分群模式下，QQ 群主、管理员和插件群管可管理本群设置。\n\n"
+                "**踢出与群管授权**　见「管理权限」中的独立开关。\n\n"
+                "**审批按钮**　群主或群管理员用「群管同意 / 拒绝」；"
+                "获授权的 AstrBot 管理员和本群插件群管用「授权同意 / 拒绝」。"
+            )
+        elif page in {"规则设置", "词表", "处罚次数", "验证规则"}:
+            if not self._can_manage(event):
+                yield event.plain_result("你没有本群群管权限。")
+                return
+            scope = (
+                "分群"
+                if self._config("enable_per_group_feature_settings", False)
+                else "全局"
+            )
+            if page == "规则设置":
+                body = "\n\n".join(
+                    link(name, f"群管帮助 {name}")
+                    for name in ("词表", "处罚次数", "验证规则")
+                )
+            else:
+                body = rule_summary(
+                    page, lambda key, default: self._event_setting(event, key, default)
+                )
+                body += "\n\n" + link("返回规则设置", "群管帮助 规则设置")
+            content = f"## {page}\n\n> 当前配置：{scope}\n\n{body}"
+        else:
+            content = "没有这个帮助分类。"
+        if page:
+            content += "\n\n" + link("返回帮助", "群管帮助")
+        yield event.plain_result(content).use_markdown(True)
 
     @filter.command("群管功能")
     async def group_feature_settings(
@@ -1729,6 +1740,10 @@ class QQGroupAdminPlugin(Star):
             yield event.plain_result("该指令仅支持已启用的 QQ 官方机器人群聊。")
             return
         per_group = bool(self._config("enable_per_group_feature_settings", False))
+        if feature_name == "AI" and action == "工具" and not value:
+            feature_name, action = "AI 工具", ""
+        if not action and not value:
+            feature_name = PAGE_ALIASES.get(feature_name, feature_name)
         page_requested = feature_name in PAGES and not action and not value
         changing = bool(feature_name or action) and not (
             page_requested
@@ -1769,12 +1784,8 @@ class QQGroupAdminPlugin(Star):
                 yield event.plain_result(f"配置未修改：{exc}")
                 return
             if action not in {"", "查看"}:
-                page = WORD_PAGES.get(feature_name, "进群验证")
-                if feature_name in {"进群匹配模式", "白黑词优先级"}:
-                    page = "入群审批"
-                elif feature_name in {"违禁词时长", "禁言触发次数", "踢出触发次数"}:
-                    page = "发言管理"
-                result += "\n\n" + link("返回分类", f"群管功能 {page}")
+                page = rule_page_for(feature_name)
+                result += "\n\n" + link("返回" + page, f"群管帮助 {page}")
             yield event.plain_result(result).use_markdown(True)
             return
 
@@ -1815,7 +1826,7 @@ class QQGroupAdminPlugin(Star):
         yield event.plain_result(
             f"{feature.name}已{'开启' if enabled else '关闭'}。"
             + "\n\n"
-            + link("返回分类", f"群管功能 {feature.category}")
+            + link("返回分类", "群管功能 " + feature.category.replace(" ", ""))
         ).use_markdown(True)
 
     def _feature_page(self, event: AstrMessageEvent, page: str = "") -> str:
@@ -1826,73 +1837,12 @@ class QQGroupAdminPlugin(Star):
                 continue
             raw = self._event_feature_setting(event, feature.key, feature.default)
             values[feature.name] = not raw if feature.inverted else raw
-        content = format_feature_status(
+        return format_feature_status(
             values,
             per_group=per_group,
+            group_umo=self._event_group_umo(event),
             page=page,
         )
-        if page in {"入群审批", "发言管理"}:
-            content += keyword_summary(
-                {
-                    **{
-                        key: self._event_setting(event, key, [])
-                        for key in WORD_LISTS.values()
-                    },
-                    "join_keyword_priority": self._event_setting(
-                        event, "join_keyword_priority", "黑词优先"
-                    ),
-                    "join_keyword_match_mode": self._event_setting(
-                        event, "join_keyword_match_mode", "包含匹配"
-                    ),
-                    "keyword_mute_threshold": self._event_setting(
-                        event, "keyword_mute_threshold", 1
-                    ),
-                    "keyword_kick_threshold": self._event_setting(
-                        event, "keyword_kick_threshold", 1
-                    ),
-                    "keyword_mute_duration": self._event_setting(
-                        event, "keyword_mute_duration", "10分"
-                    ),
-                },
-                page,
-            )
-        elif page == "进群验证":
-            content += verify_summary(
-                self._event_setting(event, "verify_mode", "算术题"),
-                {
-                    key: self._event_setting(event, key, default)
-                    for key, default in {
-                        "verify_fail_action": "禁言",
-                        "verify_timeout_action": "按失败禁言",
-                        "verify_max_failures": 3,
-                        "verify_fail_mute_duration": "1天",
-                        "verify_timeout_minutes": 10,
-                    }.items()
-                },
-            )
-        elif page == "成员管理":
-            content += "\n\n" + " · ".join(
-                link(name, command)
-                for name, command in (
-                    ("禁言", "禁言 "),
-                    ("解禁", "解禁 "),
-                    ("踢出", "踢出 "),
-                    ("禁言状态", "禁言状态"),
-                )
-            )
-        elif page == "群信息与权限":
-            content += "\n\n群 UMO：`" + self._event_group_umo(event) + "`\n\n"
-            content += " · ".join(
-                link(name, command)
-                for name, command in (
-                    ("群管列表", "群管列表"),
-                    ("添加群管", "添加群管 "),
-                    ("删除群管", "删除群管 "),
-                )
-            )
-        if page:
-            content += "\n\n" + link("返回首页", "群管功能")
-        return content.replace("\n", "  \n")
 
     def _save_setting(self, event: AstrMessageEvent, key: str, value: Any) -> None:
         if self._config("enable_per_group_feature_settings", False):

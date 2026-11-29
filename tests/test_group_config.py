@@ -123,7 +123,9 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
             )
             await self.command(event, name, "设置", "0")
             self.assertEqual(self.plugin._event_setting(event, key), limit)
-            self.assertIn(name, self.plugin._feature_page(event, "发言管理"))
+            self.assertNotIn(name, self.plugin._feature_page(event, "发言管理"))
+            results = [r async for r in self.plugin.group_admin_help(event, "处罚次数")]
+            self.assertIn(f"{name}　[{limit}]", results[0].chain[0].text)
 
     def test_flat_v0_migration_keeps_nondefault_values(self):
         self.path.write_text(

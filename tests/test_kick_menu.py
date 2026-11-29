@@ -61,9 +61,20 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
     ):
         before = json.dumps(self.plugin.config, sort_keys=True)
         home = "".join(await self.command(self.event()))
-        self.assertLessEqual(len(home.splitlines()), 12)
+        paragraphs = home.split("\n\n")
+        self.assertEqual(paragraphs[0], "## 群管功能")
+        self.assertEqual(len(paragraphs), 7)
+        for row, (label, description) in zip(
+            paragraphs[1:-1], PAGES.items(), strict=True
+        ):
+            self.assertTrue(row.startswith(f"[{label}]("))
+            self.assertTrue(row.endswith(description))
+            self.assertNotIn("\n", row)
+        self.assertEqual(
+            paragraphs[-1], "本群UMO：`p:GroupMessage:g`  \n> 当前配置：全局"
+        )
         self.assertNotIn("违禁词时长", home)
-        self.assertNotIn("群 UMO", home)
+
         for page in PAGES:
             result = "".join(await self.command(self.event(), page))
             self.assertIn(page, result)
@@ -72,18 +83,45 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("补全", result)
         self.assertEqual(before, json.dumps(self.plugin.config, sort_keys=True))
 
-    async def test_plugin_admin_entries_only_appear_in_permission_page(self):
-        member = "".join(await self.command(self.event(), "成员管理"))
-        permissions = "".join(await self.command(self.event(), "群信息与权限"))
-        self.assertNotIn("添加群管", member)
-        for label in (
-            "群管列表",
-            "添加群管",
-            "删除群管",
-            "群主/管理员可踢人",
-            "插件群管可踢人",
-        ):
-            self.assertIn(label, permissions)
+    async def test_categories_only_link_to_switches_or_home(self):
+        from astrbot_plugin_qq_group_admin.main import FEATURES
+
+        switches = set()
+        for page in PAGES:
+            result = "".join(await self.command(self.event(), page))
+            for url in re.findall(r"\]\((mqqapi://[^)]+)\)", result):
+                command = parse_qs(urlparse(url).query)["command"][0]
+                if command == "群管功能":
+                    continue
+                prefix, name, action = command.split()
+                self.assertEqual(prefix, "群管功能")
+                self.assertIn(action, {"开启", "关闭"})
+                self.assertNotIn(name, switches)
+                switches.add(name)
+        self.assertEqual(switches, {feature.name for feature in FEATURES})
+
+    async def test_help_navigation_and_rule_permissions(self):
+        async def help_text(event, page):
+            return "".join(
+                [
+                    result_text(r)
+                    async for r in self.plugin.group_admin_help(event, page)
+                ]
+            )
+
+        for page in ("规则设置", "词表", "处罚次数", "验证规则", "权限说明"):
+            event = self.event(text=f"群管帮助 {page}")
+            event.is_at_or_wake_command = True
+            command_filter = CommandFilter(
+                "群管帮助", handler_md=NS(handler=type(self.plugin).group_admin_help)
+            )
+            self.assertTrue(command_filter.filter(event, {}))
+            self.assertEqual(event.get_extra("parsed_params"), {"page": page})
+            self.assertIn("返回帮助", await help_text(event, page))
+        member = self.event(role="member")
+        self.assertIn("成员处置", await help_text(member, ""))
+        self.assertIn("没有本群群管权限", await help_text(member, "词表"))
+        self.assertIn("进群白词", await help_text(self.event(), "词表"))
 
     async def test_home_blue_links_dispatch_to_category_pages(self):
         home = "".join(await self.command(self.event()))
@@ -105,7 +143,7 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
                 async for result in self.plugin.group_feature_settings(event, **params)
             ]
             self.assertIn(
-                page,
+                "AI 工具" if page == "AI工具" else page,
                 "".join(
                     part.text for part in results[0].chain if isinstance(part, Plain)
                 ),
@@ -152,7 +190,7 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         for name, action, value in (
             ("违禁词踢人", "开启", ""),
             ("踢人词", "添加", "广告"),
-                ("踢出触发次数", "设置", "1"),
+            ("踢出触发次数", "设置", "1"),
             ("验证失败处理", "设置", "移出群聊"),
         ):
             result = "".join(await self.command(event, name, action, value))
