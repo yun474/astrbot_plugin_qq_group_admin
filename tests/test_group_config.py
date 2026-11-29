@@ -92,6 +92,23 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded["group_management"]["groups"], [])
         self.assertEqual(backup.read_bytes(), original_backup)
 
+    def test_keyword_notices_can_be_overridden_independently_per_group(self):
+        self.migrate()
+        global_words = self.store.data["global_settings"]["keyword_settings"]
+        global_words.update(
+            keyword_mute_notice="全局禁言", keyword_recall_notice="全局撤回"
+        )
+        for key, value in (
+            ("keyword_mute_notice", ""),
+            ("keyword_recall_notice", "本群撤回"),
+        ):
+            self.store.set_value("p:GroupMessage:g", "keyword_settings", key, value)
+            self.assertEqual(self.plugin._event_setting(self.event(), key), value)
+            self.assertEqual(
+                self.plugin._event_setting(self.event(group="other"), key),
+                global_words[key],
+            )
+
     def test_flat_v0_migration_keeps_nondefault_values(self):
         self.path.write_text(
             json.dumps({"enable_mute_command": False, "default_mute_duration": "19分"}),

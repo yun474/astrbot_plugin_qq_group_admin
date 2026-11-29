@@ -51,6 +51,48 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                 event.send.assert_not_awaited()
                 self.assertEqual(self.plugin.storage.path.read_bytes(), original)
 
+    async def test_only_configured_successful_actions_are_announced(self):
+        self.settings["enable_keyword_recall"] = True
+        for recall_text, mute_text, recall_ok, mute_ok, expected in (
+            ("撤回提醒", "禁言提醒", True, True, "撤回提醒\n禁言提醒"),
+            ("撤回提醒", "禁言提醒", False, True, "禁言提醒"),
+            ("撤回提醒", "禁言提醒", True, False, "撤回提醒"),
+            ("撤回提醒", "禁言提醒", False, False, ""),
+            ("  ", "禁言提醒", True, True, "禁言提醒"),
+            ("撤回提醒", "", True, True, "撤回提醒"),
+        ):
+            with self.subTest(expected=expected, recall_ok=recall_ok, mute_ok=mute_ok):
+                self.settings.update(
+                    keyword_recall_notice=recall_text, keyword_mute_notice=mute_text
+                )
+                self.api.recall_group_message.side_effect = (
+                    None if recall_ok else RuntimeError()
+                )
+                self.api.mute_member.side_effect = None if mute_ok else RuntimeError()
+                self.api.send_group_text.reset_mock()
+                event = self.event()
+                event.message_obj.message_id = "current"
+                await self.plugin.keyword_mute(event)
+                if expected:
+                    self.api.send_group_text.assert_awaited_once_with(
+                        "g", expected, msg_id="current"
+                    )
+                else:
+                    self.api.send_group_text.assert_not_awaited()
+
+    async def test_notice_delivery_failure_keeps_message_blocked(self):
+        self.settings.update(enable_keyword_recall=True, keyword_mute_notice="已禁言")
+        self.api.send_group_text.side_effect = RuntimeError("发送失败")
+        event = self.event()
+        event.message_obj.message_id = "current"
+        await self.plugin.keyword_mute(event)
+        self.api.recall_group_message.assert_awaited_once_with("g", "current")
+        self.api.mute_member.assert_awaited_once()
+        self.api.send_group_text.assert_awaited_once_with(
+            "g", "已禁言", msg_id="current"
+        )
+        self.assertTrue(event.is_stopped())
+
     async def test_recall_errors_and_missing_ids_do_not_prevent_mute(self):
         self.settings["enable_keyword_recall"] = True
         for message_id, failure in (

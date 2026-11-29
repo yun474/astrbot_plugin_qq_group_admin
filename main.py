@@ -169,6 +169,8 @@ CONFIG_SECTIONS = {
     "enable_keyword_recall": "keyword_settings",
     "mute_keywords": "keyword_settings",
     "keyword_mute_duration": "keyword_settings",
+    "keyword_recall_notice": "keyword_settings",
+    "keyword_mute_notice": "keyword_settings",
     "enable_join_verify": "verify_settings",
     "verify_mode": "verify_settings",
     "arithmetic_ops": "verify_settings",
@@ -1309,9 +1311,10 @@ class QQGroupAdminPlugin(Star):
             return
         # Consume matched messages even if QQ rejects the mute, keeping commands/LLM silent.
         event.stop_event()
+        notices = []
         if recall_enabled and (mute_match or kick_match):
             try:
-                # Never use a quoted message ID or a session's last message ID.
+                # 只撤回本次事件的消息，避免误撤被引用的消息。
                 message_id = getattr(event.message_obj, "message_id", "")
                 if not message_id:
                     raise ValueError("当前消息缺少消息 ID，无法撤回")
@@ -1323,49 +1326,72 @@ class QQGroupAdminPlugin(Star):
                 )
             except Exception:
                 logger.exception("[%s] 违禁词消息撤回失败", PLUGIN_NAME)
+            else:
+                notices.append(self._event_setting(event, "keyword_recall_notice", ""))
         if kick_match:
+            await self._handle_keyword_kick(event, sender, text)
+        elif mute_enabled and mute_match:
             try:
-                result = await self.remover.remove(
-                    event.get_platform_id(),
-                    event.get_group_id(),
-                    sender,
-                    "keyword:" + str(event.message_obj.message_id),
-                    name_hint=event_member_name(event, sender),
-                    fallback_key="keyword_mute_duration",
-                    can_execute=lambda: (
-                        self._event_feature_setting(event, "enable_keyword_kick", False)
-                        and contains_keyword(
-                            text, self._event_setting(event, "kick_keywords", [])
-                        )
-                    ),
+                seconds = parse_duration(
+                    str(self._event_setting(event, "keyword_mute_duration", "10分"))
                 )
-            except RemovalError as exc:
-                result = {**exc.member, "error": str(exc)}
-                logger.warning("[%s] 关键词移出未完成：%s", PLUGIN_NAME, exc)
+                self._validate_duration(seconds, self._event_group_umo(event))
+                if seconds == 0:
+                    raise ValueError("违禁词禁言时长必须大于 0")
+                await self._mute(event, event.get_group_id(), sender, seconds)
             except Exception:
-                logger.exception("[%s] 关键词自动踢人失败", PLUGIN_NAME)
-                return
-            if self._event_feature_setting(event, "enable_keyword_kick_notice", False):
-                await self._send_kick_notice(
-                    event.get_platform_id(),
-                    event.get_group_id(),
-                    [result],
-                    "关键词踢人",
-                    event=event,
+                logger.exception("[%s] 违禁词自动禁言失败", PLUGIN_NAME)
+            else:
+                notices.append(self._event_setting(event, "keyword_mute_notice", ""))
+
+        # 两项操作都完成后合并提示，避免重复刷屏。
+        content = "\n".join(line.strip() for line in notices if line and line.strip())
+        if content:
+            try:
+                api = QQGroupManageAPI(self._platform(event).client)
+                await asyncio.wait_for(
+                    api.send_group_text(
+                        event.get_group_id(),
+                        content,
+                        msg_id=str(getattr(event.message_obj, "message_id", "") or ""),
+                    ),
+                    timeout=10,
                 )
-            return
-        if not mute_enabled or not mute_match:
-            return
+            except Exception:
+                logger.exception("[%s] 发送违禁词处理提示失败", PLUGIN_NAME)
+
+    async def _handle_keyword_kick(
+        self, event: AstrMessageEvent, sender: str, text: str
+    ) -> None:
         try:
-            seconds = parse_duration(
-                str(self._event_setting(event, "keyword_mute_duration", "10分"))
+            result = await self.remover.remove(
+                event.get_platform_id(),
+                event.get_group_id(),
+                sender,
+                "keyword:" + str(event.message_obj.message_id),
+                name_hint=event_member_name(event, sender),
+                fallback_key="keyword_mute_duration",
+                can_execute=lambda: (
+                    self._event_feature_setting(event, "enable_keyword_kick", False)
+                    and contains_keyword(
+                        text, self._event_setting(event, "kick_keywords", [])
+                    )
+                ),
             )
-            self._validate_duration(seconds, self._event_group_umo(event))
-            if seconds == 0:
-                raise ValueError("违禁词禁言时长必须大于 0")
-            await self._mute(event, event.get_group_id(), sender, seconds)
+        except RemovalError as exc:
+            result = {**exc.member, "error": str(exc)}
+            logger.warning("[%s] 关键词移出未完成：%s", PLUGIN_NAME, exc)
         except Exception:
-            logger.exception("[%s] 违禁词自动禁言失败", PLUGIN_NAME)
+            logger.exception("[%s] 关键词自动踢人失败", PLUGIN_NAME)
+            return
+        if self._event_feature_setting(event, "enable_keyword_kick_notice", False):
+            await self._send_kick_notice(
+                event.get_platform_id(),
+                event.get_group_id(),
+                [result],
+                "关键词踢人",
+                event=event,
+            )
 
     def _review_action_match(self, event: AstrMessageEvent) -> re.Match | None:
         action_text = review_action_text(event)
