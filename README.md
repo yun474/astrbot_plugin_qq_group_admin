@@ -8,7 +8,7 @@
 
 ✨ [AstrBot](https://github.com/AstrBotDevs/AstrBot) · QQ 官方机器人 · WebSocket / Webhook ✨
 
-[![版本 2.9.2](https://img.shields.io/badge/版本-2.9.2-89b4fa.svg)](CHANGELOG.md)
+[![版本 2.9.3](https://img.shields.io/badge/版本-2.9.3-89b4fa.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a3be8c.svg)](LICENSE)
 [![作者 yun474](https://img.shields.io/badge/作者-yun474-f5b7c7.svg)](https://github.com/yun474)
 
@@ -235,5 +235,6 @@ AstrBot 管理员拥有踢人权限。两项授权适用于人工指令和 LLM �
 
 [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/yun474/astrbot_plugin_qq_group_admin/issues) · [MIT License](LICENSE)
 #### 插件问题反馈qq群 947667614
+> 加群请注明来意，没有原因的申请可能会被拒绝。
 
 </div>

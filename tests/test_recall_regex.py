@@ -40,12 +40,14 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                 self.api.recall_group_message.reset_mock()
                 self.api.mute_member.reset_mock()
                 event = self.event()
-                event.message_obj.message_id = "current/id"
+                event.message_obj.message_id = f"current/{mute}/{recall}"
                 event.message_obj.message.insert(0, Reply(id="quoted/id"))
                 await self.plugin.keyword_mute(event)
                 self.assertEqual(self.api.recall_group_message.await_count, int(recall))
                 if recall:
-                    self.api.recall_group_message.assert_awaited_with("g", "current/id")
+                    self.api.recall_group_message.assert_awaited_with(
+                        "g", event.message_obj.message_id
+                    )
                 self.assertEqual(self.api.mute_member.await_count, int(mute))
                 self.assertEqual(event.is_stopped(), mute or recall)
                 event.send.assert_not_awaited()
@@ -71,11 +73,13 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                 self.api.mute_member.side_effect = None if mute_ok else RuntimeError()
                 self.api.send_group_text.reset_mock()
                 event = self.event()
-                event.message_obj.message_id = "current"
+                event.message_obj.message_id = (
+                    f"current/{recall_ok}/{mute_ok}/{mute_text}/{recall_text}"
+                )
                 await self.plugin.keyword_mute(event)
                 if expected:
                     self.api.send_group_text.assert_awaited_once_with(
-                        "g", expected, msg_id="current"
+                        "g", expected, msg_id=event.message_obj.message_id
                     )
                 else:
                     self.api.send_group_text.assert_not_awaited()
@@ -98,7 +102,7 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
         for message_id, failure in (
             ("", None),
             ("id", RuntimeError("denied")),
-            ("id", TimeoutError()),
+            ("timeout-id", TimeoutError()),
         ):
             with self.subTest(message_id=message_id, failure=failure):
                 self.api.recall_group_message.reset_mock()

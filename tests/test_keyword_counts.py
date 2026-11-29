@@ -84,11 +84,19 @@ class KeywordThresholdTests(IsolatedAsyncioTestCase):
         self.api.mute_member.assert_not_awaited()
         self.api.recall_group_message.assert_awaited_once_with("g", "id")
 
-    async def test_threshold_one_does_not_create_storage(self):
+    async def test_default_actions_and_notices_run_once_for_concurrent_replays(self):
+        self.settings.update(
+            enable_keyword_recall=True,
+            keyword_mute_notice="已禁言",
+            keyword_recall_notice="已撤回",
+        )
+        self.api.recall_group_message = AsyncMock()
+        await asyncio.gather(*(self.hit("one", "违禁") for _ in range(4)))
         await self.hit("one", "违禁")
         self.api.mute_member.assert_awaited_once()
-        self.assertFalse(
-            self.plugin.storage.path.with_name("keyword_hits.sqlite3").exists()
+        self.api.recall_group_message.assert_awaited_once_with("g", "one")
+        self.api.send_group_text.assert_awaited_once_with(
+            "g", "已撤回\n已禁言", msg_id="one"
         )
 
     def test_record_scope_rolling_expiry_and_next_round(self):

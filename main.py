@@ -32,6 +32,7 @@ from .settings_menu import (
     WORD_LISTS,
     PAGES,
     PAGE_ALIASES,
+    RULE_PAGES,
     link,
     rule_page_for,
     rule_summary,
@@ -514,7 +515,7 @@ def review_quote(event: AstrMessageEvent) -> set[str] | None:
     PLUGIN_NAME,
     "yun474",
     "QQ 官方机器人群管理：禁言、入群申请审批、分群管理员与 LLM 工具",
-    "2.9.0",
+    "2.9.3",
 )
 class QQGroupAdminPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
@@ -1287,12 +1288,21 @@ class QQGroupAdminPlugin(Star):
         sender = event.get_sender_id()
         if not sender or sender == event.get_self_id():
             return
-        if (
-            event.is_at_or_wake_command
-            and re.match(r"^群管功能(?:\s|$)", event.get_message_str().strip())
-            and self._can_manage(event)
-        ):
-            return  # Let authorized users edit the word list without punishing its contents.
+        if event.is_at_or_wake_command:
+            command = event.get_message_str().split()
+            if (
+                command
+                and (
+                    command[0] == "群管功能"
+                    or (
+                        len(command) == 2
+                        and command[0] == "群管帮助"
+                        and command[1] in RULE_PAGES
+                    )
+                )
+                and self._can_manage(event)
+            ):
+                return
         text = "".join(
             part.text for part in event.get_messages() if isinstance(part, Plain)
         )
@@ -1322,8 +1332,38 @@ class QQGroupAdminPlugin(Star):
             return
         # Consume matched messages even if QQ rejects the mute, keeping commands/LLM silent.
         event.stop_event()
+        if getattr(self, "_draining_keywords", False) or getattr(
+            self, "_terminating", False
+        ):
+            return
+        # 计次提交与 QQ 处罚作为一个任务执行。卸载先等待已接手的任务，避免吞掉达标消息。
+        tasks = self.__dict__.setdefault("_keyword_tasks", set())
+        task = asyncio.create_task(
+            self._apply_keyword_actions(
+                event,
+                sender,
+                text,
+                mute_enabled and mute_match,
+                kick_match,
+                recall_enabled,
+            )
+        )
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        await asyncio.shield(task)
+
+    async def _apply_keyword_actions(
+        self,
+        event: AstrMessageEvent,
+        sender: str,
+        text: str,
+        mute_match: bool,
+        kick_match: bool,
+        recall: bool,
+    ) -> None:
         notices = []
-        if recall_enabled and (mute_match or kick_match):
+        due = await self._keyword_actions_due(event, mute_match, kick_match, recall)
+        if "recall" in due:
             try:
                 # 只撤回本次事件的消息，避免误撤被引用的消息。
                 message_id = getattr(event.message_obj, "message_id", "")
@@ -1339,11 +1379,6 @@ class QQGroupAdminPlugin(Star):
                 logger.exception("[%s] 违禁词消息撤回失败", PLUGIN_NAME)
             else:
                 notices.append(self._event_setting(event, "keyword_recall_notice", ""))
-        due = await self._keyword_actions_due(
-            event, mute_enabled and mute_match, kick_match
-        )
-        if getattr(self, "_terminating", False):
-            return
         if "kick" in due:
             await self._handle_keyword_kick(event, sender, text, due["kick"])
         elif (
@@ -1381,9 +1416,9 @@ class QQGroupAdminPlugin(Star):
                 logger.exception("[%s] 发送违禁词处理提示失败", PLUGIN_NAME)
 
     async def _keyword_actions_due(
-        self, event: AstrMessageEvent, mute_match: bool, kick_match: bool
+        self, event: AstrMessageEvent, mute_match: bool, kick_match: bool, recall: bool
     ) -> dict[str, int]:
-        limits = {}
+        limits = {"recall": 1} if recall else {}
         for action, matched in (("mute", mute_match), ("kick", kick_match)):
             if matched:
                 limit = self._event_setting(event, f"keyword_{action}_threshold", 1)
@@ -1393,13 +1428,13 @@ class QQGroupAdminPlugin(Star):
                     logger.warning(
                         "[%s] 关键词处罚次数必须为正整数：%s", PLUGIN_NAME, action
                     )
-        immediate = {action: 1 for action, limit in limits.items() if limit == 1}
-        if len(immediate) == len(limits):
-            return immediate
+        if not limits:
+            return {}
         message_id = getattr(event.message_obj, "message_id", "")
         if not message_id:
-            logger.warning("[%s] 缺少消息 ID，跳过本次关键词累计", PLUGIN_NAME)
-            return immediate
+            # 缺失 ID 时无法撤回、累计或去重，保留旧版单次禁言行为。
+            logger.warning("[%s] 缺少消息 ID，跳过关键词计次", PLUGIN_NAME)
+            return {"mute": 1} if limits.get("mute") == 1 else {}
         try:
             actions = await asyncio.to_thread(
                 record_hits,
@@ -1412,7 +1447,7 @@ class QQGroupAdminPlugin(Star):
             return {action: limits[action] for action in actions}
         except (OSError, sqlite3.Error):
             logger.exception("[%s] 保存关键词次数失败，跳过累计处罚", PLUGIN_NAME)
-            return immediate
+            return {"recall": 1} if recall else {}
 
     async def _handle_keyword_kick(
         self, event: AstrMessageEvent, sender: str, text: str, threshold: int
@@ -1714,7 +1749,8 @@ class QQGroupAdminPlugin(Star):
         if not self._is_qq_group(event):
             yield event.plain_result("该指令仅支持已启用的 QQ 官方机器人群聊。")
             return
-        if not self._event_feature_setting(event, "enable_group_admin_commands"):
+        help_enabled = self._event_feature_setting(event, "enable_group_admin_commands")
+        if not help_enabled and page not in RULE_PAGES:
             return
         if not page:
             duration = str(
@@ -1730,7 +1766,7 @@ class QQGroupAdminPlugin(Star):
                 "**审批按钮**　群主或群管理员用「群管同意 / 拒绝」；"
                 "获授权的 AstrBot 管理员和本群插件群管用「授权同意 / 拒绝」。"
             )
-        elif page in {"规则设置", "词表", "处罚次数", "验证规则"}:
+        elif page in RULE_PAGES:
             if not self._can_manage(event):
                 yield event.plain_result("你没有本群群管权限。")
                 return
@@ -1753,7 +1789,11 @@ class QQGroupAdminPlugin(Star):
         else:
             content = "没有这个帮助分类。"
         if page:
-            content += "\n\n" + link("返回帮助", "群管帮助")
+            content += "\n\n" + (
+                link("返回帮助", "群管帮助")
+                if help_enabled
+                else link("返回群管功能", "群管功能")
+            )
         yield event.plain_result(content).use_markdown(True)
 
     @filter.command("群管功能")
@@ -2685,6 +2725,10 @@ class QQGroupAdminPlugin(Star):
                 setattr(client, attr, old_handler)
 
     async def terminate(self) -> None:
+        self._draining_keywords = True
+        await asyncio.gather(
+            *getattr(self, "_keyword_tasks", ()), return_exceptions=True
+        )
         self._terminating = True
         for state in self._patched.values():
             self._restore_client_handlers(state)

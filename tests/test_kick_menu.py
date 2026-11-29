@@ -123,6 +123,43 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("没有本群群管权限", await help_text(member, "词表"))
         self.assertIn("进群白词", await help_text(self.event(), "词表"))
 
+    async def test_rules_remain_reachable_with_basic_help_disabled(self):
+        self.plugin.config["command_settings"] = {"enable_group_admin_commands": False}
+        self.plugin.storage.add_group_admin("g", "member")
+        event = self.event(role="member")
+        for page in ("规则设置", "词表", "处罚次数", "验证规则"):
+            replies = [
+                result_text(r) async for r in self.plugin.group_admin_help(event, page)
+            ]
+            self.assertIn(f"## {page}", replies[0])
+            self.assertIn("返回群管功能", replies[0])
+        self.assertEqual([r async for r in self.plugin.group_admin_help(event)], [])
+        self.plugin.storage.remove_group_admin("g", "member")
+        denied = [
+            result_text(r) async for r in self.plugin.group_admin_help(event, "词表")
+        ]
+        self.assertIn("没有本群群管权限", denied[0])
+
+    async def test_only_exact_authorized_rule_navigation_bypasses_keywords(self):
+        self.settings["mute_keywords"] = ["词表"]
+        self.plugin.storage.add_group_admin("g", "member")
+        for index, (command, member_is_admin, awake, blocked) in enumerate(
+            (
+                ("群管帮助 词表", True, True, False),
+                ("群管帮助 词表 附加", True, True, True),
+                ("群管帮助 词表", True, False, True),
+                ("群管帮助 词表", False, True, True),
+            )
+        ):
+            if not member_is_admin:
+                self.plugin.storage.remove_group_admin("g", "member")
+            event = self.event(text=command, role="member")
+            event.message_obj.message_id = str(index)
+            event.is_at_or_wake_command = awake
+            await self.plugin.keyword_mute(event)
+            self.assertEqual(event.is_stopped(), blocked)
+        self.assertEqual(self.api.mute_member.await_count, 3)
+
     async def test_home_blue_links_dispatch_to_category_pages(self):
         home = "".join(await self.command(self.event()))
         for url in re.findall(r"\]\((mqqapi://[^)]+)\)", home):

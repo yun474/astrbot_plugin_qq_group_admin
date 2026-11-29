@@ -1,4 +1,4 @@
-"""违禁词累计次数与消息去重。只在启用多次处罚时创建数据库。"""
+"""违禁词累计次数与消息去重。按群与成员记录 24 小时内已处理的消息。"""
 
 import sqlite3
 import time
@@ -31,10 +31,14 @@ def record_hits(
             inserted = db.execute(
                 """INSERT OR IGNORE INTO keyword_hits
                    (group_umo, member, action, message_id, seen_at, pending)
-                   VALUES (?, ?, ?, ?, ?, 1)""",
-                (*scope, message_id, now),
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (*scope, message_id, now, int(action != "recall")),
             )
             if not inserted.rowcount:
+                continue
+            if action == "recall":
+                # 撤回不参与累计，写入去重标记即可。
+                due.add(action)
                 continue
             count = db.execute(
                 """SELECT COUNT(*) FROM keyword_hits

@@ -25,6 +25,7 @@ PAGE_ALIASES = {
     "LLM工具": "AI 工具",
     "AI工具": "AI 工具",
 }
+RULE_PAGES = ("规则设置", "词表", "处罚次数", "验证规则")
 KEYWORD_VALUES = {
     "进群匹配模式": "join_keyword_match_mode",
     "白黑词优先级": "join_keyword_priority",

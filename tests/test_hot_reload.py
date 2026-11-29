@@ -27,6 +27,41 @@ class HotReloadTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.context.get_platform_inst.return_value = self.platform
         self.addAsyncCleanup(self.plugin.terminate)
 
+    async def test_unload_drains_a_committed_keyword_action_even_if_handler_cancelled(
+        self,
+    ):
+        self.settings["keyword_mute_threshold"] = 2
+        make_event = test_keywords.KeywordTests.event
+        first, second = make_event(), make_event()
+        first.message_obj.message_id, second.message_obj.message_id = "first", "second"
+        await self.plugin.keyword_mute(first)
+        committed, release = asyncio.Event(), asyncio.Event()
+        decide = self.plugin._keyword_actions_due
+
+        async def after_commit(*args):
+            actions = await decide(*args)
+            self.assertEqual(actions, {"mute": 2})
+            committed.set()
+            await release.wait()
+            return actions
+
+        with patch.object(self.plugin, "_keyword_actions_due", after_commit):
+            handler = asyncio.create_task(self.plugin.keyword_mute(second))
+            await asyncio.wait_for(committed.wait(), 2)
+            shutdown = asyncio.create_task(self.plugin.terminate())
+            try:
+                await asyncio.sleep(0)
+                self.assertFalse(shutdown.done())
+                handler.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await handler
+            finally:
+                release.set()
+                await asyncio.wait_for(shutdown, 2)
+        self.api.mute_member.assert_awaited_once()
+        # 新实例读取同一数据库时，已经执行的处罚不能再次提交。
+        self.assertEqual(await decide(second, True, False, False), {})
+
     async def test_unload_waits_for_send_cleanup_before_new_storage_is_loaded(self):
         entered, cancelling, release_cleanup = (
             asyncio.Event(),
