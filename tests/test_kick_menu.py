@@ -152,6 +152,7 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         for name, action, value in (
             ("违禁词踢人", "开启", ""),
             ("踢人词", "添加", "广告"),
+                ("踢出触发次数", "设置", "1"),
             ("验证失败处理", "设置", "移出群聊"),
         ):
             result = "".join(await self.command(event, name, action, value))

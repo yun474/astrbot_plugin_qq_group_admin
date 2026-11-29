@@ -109,6 +109,22 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
                 global_words[key],
             )
 
+    async def test_keyword_threshold_menu_and_dashboard_share_group_values(self):
+        self.migrate()
+        event = self.event()
+        for name, key, limit in (
+            ("禁言触发次数", "keyword_mute_threshold", 3),
+            ("踢出触发次数", "keyword_kick_threshold", 5),
+        ):
+            await self.command(event, name, "设置", str(limit))
+            self.assertEqual(self.plugin._event_setting(event, key), limit)
+            self.assertEqual(
+                self.plugin._event_setting(self.event(group="another"), key), 1
+            )
+            await self.command(event, name, "设置", "0")
+            self.assertEqual(self.plugin._event_setting(event, key), limit)
+            self.assertIn(name, self.plugin._feature_page(event, "发言管理"))
+
     def test_flat_v0_migration_keeps_nondefault_values(self):
         self.path.write_text(
             json.dumps({"enable_mute_command": False, "default_mute_duration": "19分"}),
@@ -176,9 +192,13 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value=[]),
             ),
         ):
+            # 旧版在唤醒阶段隔离会话，新版在事件总线隔离。
+            isolate = getattr(EventBus, "_apply_session_isolation", None)
             for event in events:
-                EventBus._apply_session_isolation(None, event, stage.ctx.astrbot_config)
+                if isolate is not None:
+                    isolate(None, event, stage.ctx.astrbot_config)
                 await stage.process(event)
+                self.assertNotEqual(event.get_session_id(), event.get_group_id())
         await self.command(events[0], "入群关键词审批", "开启")
         self.assertTrue(
             self.plugin._event_feature_setting(

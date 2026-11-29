@@ -27,6 +27,8 @@ WORD_PAGES = {
 KEYWORD_VALUES = {
     "进群匹配模式": "join_keyword_match_mode",
     "白黑词优先级": "join_keyword_priority",
+    "禁言触发次数": "keyword_mute_threshold",
+    "踢出触发次数": "keyword_kick_threshold",
     "违禁词时长": "keyword_mute_duration",
     "验证模式": "verify_mode",
     "验证失败处理": "verify_fail_action",
@@ -88,6 +90,9 @@ def keyword_summary(values: dict, page: str = "入群审批") -> str:
             "违禁词时长："
             + link(values["keyword_mute_duration"], "群管功能 违禁词时长 设置 ")
         )
+        for name in ("禁言触发次数", "踢出触发次数"):
+            threshold = values.get(KEYWORD_VALUES[name], 1)
+            lines.append(f"{name}：" + link(str(threshold), f"群管功能 {name} 设置 "))
     return "\n".join(lines)
 
 

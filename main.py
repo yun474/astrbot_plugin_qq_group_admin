@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
+import sqlite3
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from .callback_guard import ReviewCallbackGuard
 from .durations import parse_duration
 from .storage import PluginStorage
 from .group_config import GroupConfig
+from .keyword_counts import record_hits
 from .keyword_rules import JOIN_REGEX_KEYS, compile_join_pattern, match_join_rules
 from .join_verify import VERIFY_MODES, TIMEOUT_ACTIONS
 from .member_removal import MemberRemover, RemovalError
@@ -171,6 +173,8 @@ CONFIG_SECTIONS = {
     "keyword_mute_duration": "keyword_settings",
     "keyword_recall_notice": "keyword_settings",
     "keyword_mute_notice": "keyword_settings",
+    "keyword_mute_threshold": "keyword_settings",
+    "keyword_kick_threshold": "keyword_settings",
     "enable_join_verify": "verify_settings",
     "verify_mode": "verify_settings",
     "arithmetic_ops": "verify_settings",
@@ -1328,9 +1332,18 @@ class QQGroupAdminPlugin(Star):
                 logger.exception("[%s] 违禁词消息撤回失败", PLUGIN_NAME)
             else:
                 notices.append(self._event_setting(event, "keyword_recall_notice", ""))
-        if kick_match:
-            await self._handle_keyword_kick(event, sender, text)
-        elif mute_enabled and mute_match:
+        due = await self._keyword_actions_due(
+            event, mute_enabled and mute_match, kick_match
+        )
+        if getattr(self, "_terminating", False):
+            return
+        if "kick" in due:
+            await self._handle_keyword_kick(event, sender, text, due["kick"])
+        elif (
+            "mute" in due
+            and self._event_feature_setting(event, "enable_keyword_mute", False)
+            and self._event_setting(event, "keyword_mute_threshold", 1) == due["mute"]
+        ):
             try:
                 seconds = parse_duration(
                     str(self._event_setting(event, "keyword_mute_duration", "10分"))
@@ -1360,8 +1373,42 @@ class QQGroupAdminPlugin(Star):
             except Exception:
                 logger.exception("[%s] 发送违禁词处理提示失败", PLUGIN_NAME)
 
+    async def _keyword_actions_due(
+        self, event: AstrMessageEvent, mute_match: bool, kick_match: bool
+    ) -> dict[str, int]:
+        limits = {}
+        for action, matched in (("mute", mute_match), ("kick", kick_match)):
+            if matched:
+                limit = self._event_setting(event, f"keyword_{action}_threshold", 1)
+                if type(limit) is int and limit >= 1:
+                    limits[action] = limit
+                else:
+                    logger.warning(
+                        "[%s] 关键词处罚次数必须为正整数：%s", PLUGIN_NAME, action
+                    )
+        immediate = {action: 1 for action, limit in limits.items() if limit == 1}
+        if len(immediate) == len(limits):
+            return immediate
+        message_id = getattr(event.message_obj, "message_id", "")
+        if not message_id:
+            logger.warning("[%s] 缺少消息 ID，跳过本次关键词累计", PLUGIN_NAME)
+            return immediate
+        try:
+            actions = await asyncio.to_thread(
+                record_hits,
+                self.storage.path.with_name("keyword_hits.sqlite3"),
+                self._event_group_umo(event),
+                event.get_sender_id(),
+                str(message_id),
+                limits,
+            )
+            return {action: limits[action] for action in actions}
+        except (OSError, sqlite3.Error):
+            logger.exception("[%s] 保存关键词次数失败，跳过累计处罚", PLUGIN_NAME)
+            return immediate
+
     async def _handle_keyword_kick(
-        self, event: AstrMessageEvent, sender: str, text: str
+        self, event: AstrMessageEvent, sender: str, text: str, threshold: int
     ) -> None:
         try:
             result = await self.remover.remove(
@@ -1373,6 +1420,8 @@ class QQGroupAdminPlugin(Star):
                 fallback_key="keyword_mute_duration",
                 can_execute=lambda: (
                     self._event_feature_setting(event, "enable_keyword_kick", False)
+                    and self._event_setting(event, "keyword_kick_threshold", 1)
+                    == threshold
                     and contains_keyword(
                         text, self._event_setting(event, "kick_keywords", [])
                     )
@@ -1705,7 +1754,7 @@ class QQGroupAdminPlugin(Star):
             parts = event.get_message_str().strip().split(maxsplit=3)
             if parts and parts[0] == "群管功能" and len(parts) == 4:
                 value = parts[3]
-            kick_setting = feature_name == "踢人词" or (
+            kick_setting = feature_name in {"踢人词", "踢出触发次数"} or (
                 KEYWORD_VALUES.get(feature_name, "").startswith("verify_")
                 and (value == "移出群聊" or self._verification_can_kick(event))
             )
@@ -1723,7 +1772,7 @@ class QQGroupAdminPlugin(Star):
                 page = WORD_PAGES.get(feature_name, "进群验证")
                 if feature_name in {"进群匹配模式", "白黑词优先级"}:
                     page = "入群审批"
-                elif feature_name == "违禁词时长":
+                elif feature_name in {"违禁词时长", "禁言触发次数", "踢出触发次数"}:
                     page = "发言管理"
                 result += "\n\n" + link("返回分类", f"群管功能 {page}")
             yield event.plain_result(result).use_markdown(True)
@@ -1794,6 +1843,12 @@ class QQGroupAdminPlugin(Star):
                     ),
                     "join_keyword_match_mode": self._event_setting(
                         event, "join_keyword_match_mode", "包含匹配"
+                    ),
+                    "keyword_mute_threshold": self._event_setting(
+                        event, "keyword_mute_threshold", 1
+                    ),
+                    "keyword_kick_threshold": self._event_setting(
+                        event, "keyword_kick_threshold", 1
                     ),
                     "keyword_mute_duration": self._event_setting(
                         event, "keyword_mute_duration", "10分"
@@ -1889,7 +1944,9 @@ class QQGroupAdminPlugin(Star):
             current = (
                 mode
                 if key == "join_keyword_match_mode"
-                else self._event_setting(event, key)
+                else self._event_setting(
+                    event, key, 1 if key.endswith("_threshold") else None
+                )
             )
             return f"{name}：{current}"
         if action != "设置":
@@ -1903,9 +1960,14 @@ class QQGroupAdminPlugin(Star):
         elif key == "verify_timeout_action":
             if value not in TIMEOUT_ACTIONS:
                 raise ValueError("请选择 " + " 或 ".join(TIMEOUT_ACTIONS))
-        elif key in {"verify_max_failures", "verify_timeout_minutes"}:
+        elif key in {
+            "keyword_mute_threshold",
+            "keyword_kick_threshold",
+            "verify_max_failures",
+            "verify_timeout_minutes",
+        }:
             value = int(value)
-            minimum = 1 if key == "verify_max_failures" else 0
+            minimum = 0 if key == "verify_timeout_minutes" else 1
             if value < minimum:
                 raise ValueError(f"数值必须大于等于 {minimum}")
         elif key == "verify_mode":

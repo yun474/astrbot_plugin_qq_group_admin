@@ -295,7 +295,7 @@
                 "description": "启用违禁词自动禁言",
                 "type": "bool",
                 "default": false,
-                "hint": "检查机器人实际收到的 QQ 群消息正文，命中后禁言发送者并停止后续指令和 LLM 处理。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
+                "hint": "检查机器人实际收到的 QQ 群消息正文，命中即停止后续指令和 LLM 处理，达到设定次数后禁言发送者。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
               },
               "enable_keyword_recall": {
                 "description": "启用违禁词消息撤回",
@@ -322,7 +322,19 @@
                   "type": "string"
                 },
                 "default": [],
-                "hint": "消息正文包含任一词条即触发已开启的禁言或撤回，留空不处理；这是普通文本词表，不使用正则。"
+                "hint": "消息正文包含任一词条即命中，每条消息最多计一次，留空不处理；这是普通文本词表，不使用正则。"
+              },
+              "keyword_mute_threshold": {
+                "description": "禁言触发次数",
+                "type": "int",
+                "default": 1,
+                "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次禁言。请输入正整数，默认 1 次。"
+              },
+              "keyword_kick_threshold": {
+                "description": "踢出触发次数",
+                "type": "int",
+                "default": 1,
+                "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次踢出。请输入正整数，默认 1 次。"
               },
               "keyword_mute_duration": {
                 "description": "违禁词禁言时长",
@@ -337,7 +349,7 @@
                 "description": "启用关键词踢人",
                 "type": "bool",
                 "default": false,
-                "hint": "命中踢人词表后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
+                "hint": "命中踢人词表达到设定次数后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
               },
               "kick_keywords": {
                 "description": "踢人词表",
@@ -787,7 +799,7 @@
                     "description": "启用违禁词自动禁言",
                     "type": "bool",
                     "default": false,
-                    "hint": "检查机器人实际收到的 QQ 群消息正文，命中后禁言发送者并停止后续指令和 LLM 处理。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
+                    "hint": "检查机器人实际收到的 QQ 群消息正文，命中即停止后续指令和 LLM 处理，达到设定次数后禁言发送者。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
                   },
                   "enable_keyword_recall": {
                     "description": "启用违禁词消息撤回",
@@ -814,7 +826,19 @@
                       "type": "string"
                     },
                     "default": [],
-                    "hint": "消息正文包含任一词条即触发已开启的禁言或撤回，留空不处理；这是普通文本词表，不使用正则。"
+                    "hint": "消息正文包含任一词条即命中，每条消息最多计一次，留空不处理；这是普通文本词表，不使用正则。"
+                  },
+                  "keyword_mute_threshold": {
+                    "description": "禁言触发次数",
+                    "type": "int",
+                    "default": 1,
+                    "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次禁言。请输入正整数，默认 1 次。"
+                  },
+                  "keyword_kick_threshold": {
+                    "description": "踢出触发次数",
+                    "type": "int",
+                    "default": 1,
+                    "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次踢出。请输入正整数，默认 1 次。"
                   },
                   "keyword_mute_duration": {
                     "description": "违禁词禁言时长",
@@ -829,7 +853,7 @@
                     "description": "启用关键词踢人",
                     "type": "bool",
                     "default": false,
-                    "hint": "命中踢人词表后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
+                    "hint": "命中踢人词表达到设定次数后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
                   },
                   "kick_keywords": {
                     "description": "踢人词表",
@@ -1236,7 +1260,7 @@
         "description": "启用违禁词自动禁言",
         "type": "bool",
         "default": false,
-        "hint": "检查机器人实际收到的 QQ 群消息正文，命中后禁言发送者并停止后续指令和 LLM 处理。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
+        "hint": "检查机器人实际收到的 QQ 群消息正文，命中即停止后续指令和 LLM 处理，达到设定次数后禁言发送者。成功后可配置群内提示，失败仅记日志；不检查引用原文、图片或语音。"
       },
       "enable_keyword_recall": {
         "description": "启用违禁词消息撤回",
@@ -1263,7 +1287,19 @@
           "type": "string"
         },
         "default": [],
-        "hint": "消息正文包含任一词条即触发已开启的禁言或撤回，留空不处理；这是普通文本词表，不使用正则。"
+        "hint": "消息正文包含任一词条即命中，每条消息最多计一次，留空不处理；这是普通文本词表，不使用正则。"
+      },
+      "keyword_mute_threshold": {
+        "description": "禁言触发次数",
+        "type": "int",
+        "default": 1,
+        "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次禁言。请输入正整数，默认 1 次。"
+      },
+      "keyword_kick_threshold": {
+        "description": "踢出触发次数",
+        "type": "int",
+        "default": 1,
+        "hint": "同群同成员最近 24 小时内，每累计命中对应词表 N 条消息触发一次踢出。请输入正整数，默认 1 次。"
       },
       "keyword_mute_duration": {
         "description": "违禁词禁言时长",
@@ -1275,7 +1311,7 @@
         "description": "启用关键词踢人",
         "type": "bool",
         "default": false,
-        "hint": "命中踢人词表后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
+        "hint": "命中踢人词表达到设定次数后移出发言者，移出失败时按违禁词禁言时长回退禁言。"
       },
       "kick_keywords": {
         "description": "踢人词表",
