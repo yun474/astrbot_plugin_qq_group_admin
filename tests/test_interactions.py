@@ -1084,7 +1084,7 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
                         "astrbot.core.pipeline.process_stage.method.star_request.star_map",
                         {
                             "reply_test": NS(
-                                name="reply-test", display_name="reply-test"
+                                name="reply-test", display_name="reply-test", plugin_id="test/reply-test"
                             ),
                         },
                     ):

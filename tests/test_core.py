@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from astrbot.api.message_components import At, Plain, Reply
 
+from astrbot_plugin_qq_group_admin.member_notices import render_member_notice
 from astrbot_plugin_qq_group_admin.main import (
     FEATURES,
     extract_mute_duration,
@@ -22,7 +23,6 @@ from astrbot_plugin_qq_group_admin.main import (
     GROUP_AND_C2C_INTENT,
     GROUP_MEMBER_INTENT,
     LIFECYCLE_EVENTS,
-    render_member_notice,
     review_keyboard,
     review_action_text,
     resolve_tool_event,

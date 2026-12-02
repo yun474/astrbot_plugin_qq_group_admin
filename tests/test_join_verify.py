@@ -147,11 +147,11 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         first = self.message("大家好")
         await self.plugin.join_verify_guard(first)
         self.assertTrue(first.is_stopped())
-        first.send.assert_awaited_once()
-        self.assertIn("请先完成进群验证", first.send.await_args.args[0].chain[0].text)
+        self.assertIn("请先完成进群验证", self.api.send_group_markdown.await_args.args[1])
+        self.assertEqual(self.api.send_group_markdown.await_args.kwargs, {"msg_id": "m1"})
         second = self.message("在吗")
         await self.plugin.join_verify_guard(second)
-        second.send.assert_not_awaited()
+        self.assertEqual(self.api.send_group_markdown.await_count, 2)
         self.assertEqual(self.api.recall_group_message.await_count, 2)
         self.api.recall_group_message.assert_awaited_with("g", "m1")
         self.assertEqual(self.record()["failures"], 0)
@@ -160,6 +160,31 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.join_verify_guard(other)
         self.assertFalse(other.is_stopped())
         self.assertEqual(self.api.recall_group_message.await_count, 2)
+
+    async def test_member_placeholders_in_prompt_question_and_passive_retry(self):
+        self.plugin.context.get_platform_inst.return_value.appid = "app"
+        self.settings.update(
+            verify_mode="自定义问题",
+            verify_prompt="**验证** {member_avatar} {question} {rules}",
+            custom_questions=["{member_at} 的头像 {member_avatar} => ^42$"],
+        )
+        await self.join()
+        content = self.api.send_group_markdown.await_args.args[1]
+        avatar = "![头像 #100px #100px](https://q.qlogo.cn/qqapp/app/new/640)"
+        self.assertEqual(content.count(avatar), 2)
+        self.assertIn('**验证**', content)
+        self.assertIn('<qqbot-at-user id="new" />', content)
+        self.assertNotIn("{rules}", content)
+        self.assertEqual(self.record()["answer"], "^42$")
+
+        self.record()["delivered"] = False
+        self.api.send_group_markdown.side_effect = RuntimeError("模拟 Markdown 发送失败")
+        await self.plugin.join_verify_guard(self.message("补发"))
+        content = self.api.send_group_text.await_args.args[1]
+        self.assertIn("new 的头像", content)
+        self.assertNotIn("{member_", content)
+        self.assertNotIn("q.qlogo.cn", content)
+        self.assertEqual(self.api.send_group_text.await_args.kwargs, {"msg_id": "m1"})
 
     async def test_custom_answers_count_failures_then_mute(self):
         self.settings["verify_mode"] = "自定义问题"
@@ -420,15 +445,15 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         # 只登记、没发题，相当于发题途中被热重载打断，或欢迎消息还在发送。
         record = await self.verifier.prepare("p", JOIN)
         await self.plugin.join_verify_guard(self.message("hello"))
-        text = self.api.send_group_text.await_args.args[1]
+        text = self.api.send_group_markdown.await_args.args[1]
         self.assertIn("发送答案数字", text)
         self.assertNotIn("点击下方按钮", text)
         self.assertTrue(self.record()["text_answer"])
 
         # 已经补发过的题目不再由正式发题流程重复发送。
         await self.verifier.deliver("p", record)
-        self.api.send_group_markdown.assert_not_awaited()
-        self.assertEqual(self.api.send_group_text.await_count, 1)
+        self.api.send_group_markdown.assert_awaited_once()
+        self.api.send_group_text.assert_not_awaited()
 
         await self.plugin.join_verify_guard(self.message(record["options"][record["answer"]]))
         self.assertIsNone(self.record())
@@ -477,10 +502,10 @@ class JoinWelcomeOrderTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.join_verify_guard(event)
         self.assertTrue(event.is_stopped())
         # 发言时已补发文字题，欢迎发完后不再重复发按钮题。
-        self.assertIn("发送答案数字", self.api.send_group_text.await_args.args[1])
+        self.assertIn("发送答案数字", calls[1])
         gate.set()
         await join
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertIn("欢迎", calls[0])
         self.assertTrue(self.plugin.storage.verification("p", "g", "new")["delivered"])
 

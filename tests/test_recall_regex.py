@@ -56,7 +56,7 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_configured_successful_actions_are_announced(self):
         self.settings["enable_keyword_recall"] = True
         for recall_text, mute_text, recall_ok, mute_ok, expected in (
-            ("撤回提醒", "禁言提醒", True, True, "撤回提醒\n禁言提醒"),
+            ("撤回提醒", "禁言提醒", True, True, "撤回提醒\n\n禁言提醒"),
             ("撤回提醒", "禁言提醒", False, True, "禁言提醒"),
             ("撤回提醒", "禁言提醒", True, False, "撤回提醒"),
             ("撤回提醒", "禁言提醒", False, False, ""),
@@ -71,21 +71,39 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                     None if recall_ok else RuntimeError()
                 )
                 self.api.mute_member.side_effect = None if mute_ok else RuntimeError()
-                self.api.send_group_text.reset_mock()
+                self.api.send_group_markdown.reset_mock()
                 event = self.event()
                 event.message_obj.message_id = (
                     f"current/{recall_ok}/{mute_ok}/{mute_text}/{recall_text}"
                 )
                 await self.plugin.keyword_mute(event)
                 if expected:
-                    self.api.send_group_text.assert_awaited_once_with(
+                    self.api.send_group_markdown.assert_awaited_once_with(
                         "g", expected, msg_id=event.message_obj.message_id
                     )
                 else:
-                    self.api.send_group_text.assert_not_awaited()
+                    self.api.send_group_markdown.assert_not_awaited()
+
+    async def test_keyword_notices_render_sender_and_avatar_in_one_reply(self):
+        self.plugin.context.get_platform_inst.return_value.appid = "app"
+        self.settings.update(
+            enable_keyword_recall=True,
+            keyword_recall_notice="**已撤回** {member_avatar}",
+            keyword_mute_notice="{member_at} 已禁言",
+        )
+        event = self.event(sender="sender")
+        event.message_obj.message_id = "current"
+        await self.plugin.keyword_mute(event)
+        self.api.send_group_markdown.assert_awaited_once()
+        args, kwargs = self.api.send_group_markdown.await_args
+        self.assertIn("**已撤回** ![头像 #100px #100px](https://q.qlogo.cn/qqapp/app/sender/640)", args[1])
+        self.assertIn('<qqbot-at-user id="sender" /> 已禁言', args[1])
+        self.assertEqual(kwargs, {"msg_id": "current"})
+        self.api.send_group_text.assert_not_awaited()
 
     async def test_notice_delivery_failure_keeps_message_blocked(self):
         self.settings.update(enable_keyword_recall=True, keyword_mute_notice="已禁言")
+        self.api.send_group_markdown.side_effect = RuntimeError("Markdown 失败")
         self.api.send_group_text.side_effect = RuntimeError("发送失败")
         event = self.event()
         event.message_obj.message_id = "current"

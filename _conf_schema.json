@@ -157,7 +157,7 @@
                 "description": "成员进群欢迎模板",
                 "type": "text",
                 "default": "欢迎 {member_at} 加入群聊！",
-                "hint": "支持 {member_at} 和 {member_avatar}。"
+                "hint": "默认发送 Markdown，支持 {member_at} 和 {member_avatar}。"
               },
               "enable_member_leave_notice": {
                 "description": "启用成员退群通知",
@@ -169,7 +169,7 @@
                 "description": "成员退群通知模板",
                 "type": "text",
                 "default": "有成员退出了群聊。",
-                "hint": "{member_at} 只会显示成员 OpenID；{member_avatar} 仍可显示头像。"
+                "hint": "默认发送 Markdown。{member_at} 显示已退群成员的 OpenID；{member_avatar} 仍可显示头像。"
               }
             }
           },
@@ -307,13 +307,13 @@
                 "description": "违禁词撤回提示",
                 "type": "string",
                 "default": "",
-                "hint": "撤回成功后发送的群内文本，留空即关闭。例如：消息含有违禁词，已撤回。"
+                "hint": "撤回成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：消息含有违禁词，已撤回。"
               },
               "keyword_mute_notice": {
                 "description": "违禁词禁言提示",
                 "type": "string",
                 "default": "",
-                "hint": "禁言成功后发送的群内文本，留空即关闭。例如：发言者因触发违禁词已被禁言。"
+                "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
               },
               "mute_keywords": {
                 "description": "消息违禁词",
@@ -425,7 +425,7 @@
                   "type": "string"
                 },
                 "default": [],
-                "hint": "每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
+                "hint": "题干支持 Markdown、{member_at} 和 {member_avatar}。每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
                 "condition": {
                   "enable_join_verify": true
                 }
@@ -476,7 +476,7 @@
                 "description": "验证题目模板",
                 "type": "text",
                 "default": "{member_at} 欢迎入群！请先完成进群验证：\n\n{question}\n\n{rules}",
-                "hint": "支持 {member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
+                "hint": "默认发送 Markdown，支持 {member_avatar}（成员头像）、{member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
                 "condition": {
                   "enable_join_verify": true
                 }
@@ -652,7 +652,7 @@
                     "description": "成员进群欢迎模板",
                     "type": "text",
                     "default": "欢迎 {member_at} 加入群聊！",
-                    "hint": "支持 {member_at} 和 {member_avatar}。"
+                    "hint": "默认发送 Markdown，支持 {member_at} 和 {member_avatar}。"
                   },
                   "enable_member_leave_notice": {
                     "description": "启用成员退群通知",
@@ -664,7 +664,7 @@
                     "description": "成员退群通知模板",
                     "type": "text",
                     "default": "有成员退出了群聊。",
-                    "hint": "{member_at} 只会显示成员 OpenID；{member_avatar} 仍可显示头像。"
+                    "hint": "默认发送 Markdown。{member_at} 显示已退群成员的 OpenID；{member_avatar} 仍可显示头像。"
                   }
                 },
                 "condition": {
@@ -811,13 +811,13 @@
                     "description": "违禁词撤回提示",
                     "type": "string",
                     "default": "",
-                    "hint": "撤回成功后发送的群内文本，留空即关闭。例如：消息含有违禁词，已撤回。"
+                    "hint": "撤回成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：消息含有违禁词，已撤回。"
                   },
                   "keyword_mute_notice": {
                     "description": "违禁词禁言提示",
                     "type": "string",
                     "default": "",
-                    "hint": "禁言成功后发送的群内文本，留空即关闭。例如：发言者因触发违禁词已被禁言。"
+                    "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
                   },
                   "mute_keywords": {
                     "description": "消息违禁词",
@@ -932,7 +932,7 @@
                       "type": "string"
                     },
                     "default": [],
-                    "hint": "每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
+                    "hint": "题干支持 Markdown、{member_at} 和 {member_avatar}。每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
                     "condition": {
                       "enable_join_verify": true
                     }
@@ -983,7 +983,7 @@
                     "description": "验证题目模板",
                     "type": "text",
                     "default": "{member_at} 欢迎入群！请先完成进群验证：\n\n{question}\n\n{rules}",
-                    "hint": "支持 {member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
+                    "hint": "默认发送 Markdown，支持 {member_avatar}（成员头像）、{member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
                     "condition": {
                       "enable_join_verify": true
                     }
@@ -1116,7 +1116,7 @@
   "member_notice_settings": {
     "description": "⑤ 成员进退群通知",
     "type": "object",
-    "hint": "开关可按群覆盖，消息模板仍由所有群共用。支持 {member_at} 和 {member_avatar}。",
+    "hint": "开关和模板均可按群覆盖。默认发送 Markdown，支持 {member_at} 和 {member_avatar}。",
     "items": {
       "enable_member_join_notice": {
         "description": "启用成员进群欢迎消息",
@@ -1128,7 +1128,7 @@
         "description": "成员进群欢迎模板",
         "type": "text",
         "default": "欢迎 {member_at} 加入群聊！",
-        "hint": "支持 {member_at} 和 {member_avatar}。"
+        "hint": "默认发送 Markdown，支持 {member_at} 和 {member_avatar}。"
       },
       "enable_member_leave_notice": {
         "description": "启用成员退群通知",
@@ -1140,7 +1140,7 @@
         "description": "成员退群通知模板",
         "type": "text",
         "default": "有成员退出了群聊。",
-        "hint": "{member_at} 只会显示成员 OpenID；{member_avatar} 仍可显示头像。"
+        "hint": "默认发送 Markdown。{member_at} 显示已退群成员的 OpenID；{member_avatar} 仍可显示头像。"
       }
     },
     "invisible": true
@@ -1272,13 +1272,13 @@
         "description": "违禁词撤回提示",
         "type": "string",
         "default": "",
-        "hint": "撤回成功后发送的群内文本，留空即关闭。例如：消息含有违禁词，已撤回。"
+        "hint": "撤回成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：消息含有违禁词，已撤回。"
       },
       "keyword_mute_notice": {
         "description": "违禁词禁言提示",
         "type": "string",
         "default": "",
-        "hint": "禁言成功后发送的群内文本，留空即关闭。例如：发言者因触发违禁词已被禁言。"
+        "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
       },
       "mute_keywords": {
         "description": "消息违禁词",
@@ -1388,7 +1388,7 @@
           "type": "string"
         },
         "default": [],
-        "hint": "每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
+        "hint": "题干支持 Markdown、{member_at} 和 {member_avatar}。每条写成 问题 => 正则，例如 本群主题是什么？ => ^(天文|astronomy)$。随机抽取一条，默认忽略大小写。没有有效题目时改用算术题。",
         "condition": {
           "enable_join_verify": true
         }
@@ -1439,7 +1439,7 @@
         "description": "验证题目模板",
         "type": "text",
         "default": "{member_at} 欢迎入群！请先完成进群验证：\n\n{question}\n\n{rules}",
-        "hint": "支持 {member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
+        "hint": "默认发送 Markdown，支持 {member_avatar}（成员头像）、{member_at}（艾特新成员）、{question}（题目和作答方式）、{rules}（限时与次数说明）。",
         "condition": {
           "enable_join_verify": true
         }
