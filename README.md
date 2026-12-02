@@ -8,7 +8,7 @@
 
 ✨ [AstrBot](https://github.com/AstrBotDevs/AstrBot) · QQ 官方机器人 · WebSocket / Webhook ✨
 
-[![版本 2.9.3](https://img.shields.io/badge/版本-2.9.3-89b4fa.svg)](CHANGELOG.md)
+[![版本 2.9.4](https://img.shields.io/badge/版本-2.9.4-89b4fa.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a3be8c.svg)](LICENSE)
 [![作者 yun474](https://img.shields.io/badge/作者-yun474-f5b7c7.svg)](https://github.com/yun474)
 
@@ -38,7 +38,7 @@
 
 ## 🚀 安装与使用
 
-最低要求 **AstrBot 4.26.5**，并使用配套 WebUI。当前测试版本为 **AstrBot 4.29.3**。
+最低要求 **AstrBot 4.26.5**，并使用配套 WebUI。本版已在 **AstrBot 4.29.3** 和 **4.30.0** 上测试。
 
 在 AstrBot 插件管理中使用仓库链接安装，或导入插件 ZIP。手动安装时，将插件目录放入 `data/plugins/`，安装 `requirements.txt` 中的依赖后重载。[插件仓库](https://github.com/yun474/astrbot_plugin_qq_group_admin)
 
@@ -141,7 +141,7 @@ AstrBot 管理员拥有踢人权限。两项授权适用于人工指令和 LLM �
 
 消息违禁词用于禁言和撤回，两项开关可分别配置。禁言时长默认 10 分钟。撤回需要机器人具备群管理员身份，适用于普通成员 2 分钟内的消息。
 
-在 WebUI「关键词管理」中可分别填写「违禁词撤回提示」和「违禁词禁言提示」，也支持按群设置。每项默认留空，填写后仅在对应操作成功时发到群里。两项都成功且都填了提示时，两段文字合并为一条消息。
+在 WebUI「关键词管理」中可分别填写「违禁词撤回提示」和「违禁词禁言提示」，也支持按群设置。每项默认留空，填写后仅在对应操作成功时发到群里。两项都成功且都填了提示时，两段文字合并为一条消息。两项提示都支持 Markdown、发言者的艾特 `{member_at}` 和头像 `{member_avatar}`。
 
 踢人词表独立配置。达到踢出次数后移出发言者，移出失败时按违禁词禁言时长处理。结果通知由「关键词踢人通知」单独控制。开启撤回时，命中的踢人词消息也会尝试撤回。
 
@@ -164,7 +164,7 @@ AstrBot 管理员拥有踢人权限。两项授权适用于人工指令和 LLM �
 | 算术题 | 随机加减乘除，点击四个选项按钮作答 |
 | 自定义问题 | 配置 `问题 => 正则`，成员在群里直接发送答案 |
 
-自定义问题示例为 `本群主题是什么？ => ^(天文\|astronomy)$`。题目、答错次数、限时和处理方式均可配置。
+自定义问题示例为 `本群主题是什么？ => ^(天文\|astronomy)$`。题干和验证题目模板都支持 Markdown、`{member_at}` 和 `{member_avatar}`。外层模板还支持 `{question}` 和 `{rules}`。答题正则只用于判题。
 
 | 设置 | 默认值 |
 | --- | --- |
@@ -214,7 +214,7 @@ AstrBot 管理员拥有踢人权限。两项授权适用于人工指令和 LLM �
 
 ## 👋 进退群通知
 
-欢迎和退群通知分别提供开关与模板。
+欢迎和退群通知分别提供开关与模板。所有自定义提示默认使用 QQ Markdown，直接写 `**加粗**` 也会生效。Markdown 发送失败时回退普通文本，成员艾特显示为 OpenID，头像省略。
 
 | 占位符 | 进群通知 | 退群通知 |
 | --- | --- | --- |

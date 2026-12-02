@@ -6,6 +6,7 @@ import re
 import secrets
 from typing import Any
 
+from .member_notices import render_member_notice
 from .keyword_rules import MATCH_TIMEOUT, compile_join_pattern
 
 VERIFY_CALLBACK_RE = re.compile(r"^qqgv:([0-9a-f]{32}):(\d)$")
@@ -141,14 +142,19 @@ def rules_text(
 
 
 def render_prompt(
-    template: str, member_openid: str, question: str, rules: str, *, markdown: bool
+    template: str,
+    member_openid: str,
+    question: str,
+    rules: str,
+    *,
+    markdown: bool,
+    appid: str = "",
 ) -> str:
-    member = f'<qqbot-at-user id="{member_openid}" />' if markdown else "新成员"
     content = (
         (template.strip() or DEFAULT_PROMPT)
-        .replace("{member_at}", member)
         .replace("{question}", question)
         .replace("{rules}", rules)
     )
+    content = render_member_notice(content, member_openid, appid=appid, markdown=markdown)
     # QQ Markdown 的单个换行不会断行，需要行尾两个空格。
     return content.replace("\n", "  \n") if markdown else content

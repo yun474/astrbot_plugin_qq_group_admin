@@ -35,7 +35,7 @@ class KeywordThresholdTests(IsolatedAsyncioTestCase):
             self.assertEqual(self.api.recall_group_message.await_count, index)
             self.assertEqual(self.api.mute_member.await_count, int(index >= 3))
             self.assertEqual(self.api.remove_members.await_count, int(index == 5))
-        self.api.send_group_text.assert_awaited_once_with("g", "已禁言", msg_id="3")
+        self.api.send_group_markdown.assert_awaited_once_with("g", "已禁言", msg_id="3")
 
     async def test_simultaneous_thresholds_prioritize_kick_and_ignore_replays(self):
         self.settings.update(
@@ -95,8 +95,8 @@ class KeywordThresholdTests(IsolatedAsyncioTestCase):
         await self.hit("one", "违禁")
         self.api.mute_member.assert_awaited_once()
         self.api.recall_group_message.assert_awaited_once_with("g", "one")
-        self.api.send_group_text.assert_awaited_once_with(
-            "g", "已撤回\n已禁言", msg_id="one"
+        self.api.send_group_markdown.assert_awaited_once_with(
+            "g", "已撤回\n\n已禁言", msg_id="one"
         )
 
     def test_record_scope_rolling_expiry_and_next_round(self):

@@ -13,6 +13,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import Plain
 
 from .api import QQGroupManageAPI
+from .member_notices import send_member_notice
 from .member_removal import RemovalError
 from .kick_notices import event_member_name
 from .durations import parse_duration
@@ -170,6 +171,7 @@ class JoinVerifier:
                         question_text(record),
                         self._rules(umo),
                         markdown=True,
+                        appid=str(getattr(platform, "appid", "") or ""),
                     ),
                     event_id=event_id,
                     keyboard=verify_keyboard(record["token"], member, record["options"])
@@ -247,13 +249,14 @@ class JoinVerifier:
         插件接口在 HTTP 错误和超时时都会抛出异常，没有异常即视为送达。
         """
         try:
-            await asyncio.wait_for(
-                QQGroupManageAPI(self.plugin._platform(event).client).send_group_text(
-                    event.get_group_id(),
-                    "请先完成进群验证再发言：\n" + question_text(record),
-                    msg_id=str(event.message_obj.message_id),
-                ),
-                API_TIMEOUT,
+            platform = self.plugin._platform(event)
+            await send_member_notice(
+                QQGroupManageAPI(platform.client),
+                event.get_group_id(),
+                "请先完成进群验证再发言：\n" + question_text(record),
+                record["member_openid"],
+                appid=str(getattr(platform, "appid", "") or ""),
+                msg_id=str(event.message_obj.message_id),
             )
         except Exception:
             logger.warning("[进群验证] 补发验证题失败", exc_info=True)
@@ -469,12 +472,10 @@ class JoinVerifier:
             if now - record["last_remind_at"] >= REMIND_COOLDOWN:
                 record["last_remind_at"] = now
                 self.storage.put_verification(record)
-                await self._reply(
-                    event,
-                    "你未通过进群验证，请等待管理员处理。"
-                    if record["status"] == "failed"
-                    else "请先完成进群验证再发言：\n" + question_text(record),
-                )
+                if record["status"] == "failed":
+                    await self._reply(event, "你未通过进群验证，请等待管理员处理。")
+                else:
+                    await self._resend(event, record)
             await self._recall(event)
             return
 

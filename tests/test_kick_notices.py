@@ -145,7 +145,8 @@ class NoticeTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin._handle_member_event(
             "p", "member_leave", {"group_openid": "g", "member_openid": "target"}
         )
-        self.api.send_group_text.assert_awaited_once()
+        self.api.send_group_markdown.assert_awaited_once()
+        self.api.send_group_text.assert_not_awaited()
 
     async def test_departure_while_request_is_running_is_merged(self):
         async def remove(*args):

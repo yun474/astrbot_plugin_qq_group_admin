@@ -8,14 +8,21 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import quote
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import At, Plain, Reply
 from astrbot.api.star import Context, Star, StarTools, register
-from astrbot.core.star.session_plugin_manager import SessionPluginManager
-from astrbot.core.star.session_llm_manager import SessionServiceManager
+
+# AstrBot 4.30 将会话启停迁入有效配置，旧版本仍使用这两个管理器。
+try:
+    from astrbot.core.star.session_plugin_manager import SessionPluginManager
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot.core.star.session_plugin_manager":
+        raise
+    SessionPluginManager = None
+else:
+    from astrbot.core.star.session_llm_manager import SessionServiceManager
 
 from .api import QQGroupManageAPI
 from .callback_guard import ReviewCallbackGuard
@@ -25,6 +32,7 @@ from .group_config import GroupConfig
 from .keyword_counts import record_hits
 from .keyword_rules import JOIN_REGEX_KEYS, compile_join_pattern, match_join_rules
 from .join_verify import VERIFY_MODES, TIMEOUT_ACTIONS
+from .member_notices import send_member_notice
 from .member_removal import MemberRemover, RemovalError
 from .kick_notices import event_member_name, notice_text
 from .settings_menu import (
@@ -515,7 +523,7 @@ def review_quote(event: AstrMessageEvent) -> set[str] | None:
     PLUGIN_NAME,
     "yun474",
     "QQ 官方机器人群管理：禁言、入群申请审批、分群管理员与 LLM 工具",
-    "2.9.3",
+    "2.9.4",
 )
 class QQGroupAdminPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
@@ -872,41 +880,15 @@ class QQGroupAdminPlugin(Star):
         platform = self.context.get_platform_inst(platform_id)
         if platform is None:
             return
-        can_at = notice_type == "member_join"
-        content = render_member_notice(
-            template,
-            member_openid,
-            can_at=can_at,
-            appid=str(getattr(platform, "appid", "") or ""),
-        )
-        if not content.strip():
-            return
-        api = QQGroupManageAPI(platform.client)
         try:
-            if "<qqbot-at-user" in content or "![头像 #" in content:
-                try:
-                    await api.send_group_markdown(
-                        group_openid,
-                        content,
-                    )
-                except Exception:
-                    logger.warning(
-                        "[%s] 成员通知 Markdown 发送失败，降级为普通文本",
-                        PLUGIN_NAME,
-                        exc_info=True,
-                    )
-                    fallback = render_member_notice(
-                        template,
-                        member_openid,
-                        can_at=False,
-                    ).strip()
-                    if fallback:
-                        await api.send_group_text(group_openid, fallback)
-            else:
-                await api.send_group_text(
-                    group_openid,
-                    content,
-                )
+            await send_member_notice(
+                QQGroupManageAPI(platform.client),
+                group_openid,
+                template,
+                member_openid,
+                appid=str(getattr(platform, "appid", "") or ""),
+                can_at=notice_type == "member_join",
+            )
         except Exception:
             logger.exception("[%s] 成员进退群通知发送失败", PLUGIN_NAME)
 
@@ -1400,17 +1382,17 @@ class QQGroupAdminPlugin(Star):
                 notices.append(self._event_setting(event, "keyword_mute_notice", ""))
 
         # 两项操作都完成后合并提示，避免重复刷屏。
-        content = "\n".join(line.strip() for line in notices if line and line.strip())
+        content = "\n\n".join(line.strip() for line in notices if line and line.strip())
         if content:
             try:
-                api = QQGroupManageAPI(self._platform(event).client)
-                await asyncio.wait_for(
-                    api.send_group_text(
-                        event.get_group_id(),
-                        content,
-                        msg_id=str(getattr(event.message_obj, "message_id", "") or ""),
-                    ),
-                    timeout=10,
+                platform = self._platform(event)
+                await send_member_notice(
+                    QQGroupManageAPI(platform.client),
+                    event.get_group_id(),
+                    content,
+                    sender,
+                    appid=str(getattr(platform, "appid", "") or ""),
+                    msg_id=str(getattr(event.message_obj, "message_id", "") or ""),
                 )
             except Exception:
                 logger.exception("[%s] 发送违禁词处理提示失败", PLUGIN_NAME)
@@ -2595,29 +2577,45 @@ class QQGroupAdminPlugin(Star):
             return False
         try:
             config = self.context.get_config(umo)
-            plugins = config.get("plugin_set", ["*"])
-            if plugins != ["*"] and PLUGIN_NAME not in plugins:
-                return False
             # 生命周期检查真实群；按钮回调还需检查点击者的隔离会话。
-            settings = config.get("platform_settings", {})
+            group_id = umo.split(":", 2)[-1]
+            actor_umo = umo
+            if actor_id and config.get("platform_settings", {}).get("unique_session", False):
+                actor_umo = f"{umo.rsplit(':', 1)[0]}:{actor_id}_{group_id}"
+            # 4.30 按最终会话选择白名单及管理员配置，群级停用仍需独立检查。
+            actor_config = config
+            if actor_umo != umo and SessionPluginManager is None:
+                actor_config = self.context.get_config(actor_umo)
+            settings = actor_config.get("platform_settings", {})
             whitelist = {
                 str(value).strip()
                 for value in settings.get("id_whitelist", [])
                 if str(value).strip()
             }
-            group_id = umo.split(":", 2)[-1]
-            actor_umo = umo
-            if actor_id and settings.get("unique_session", False):
-                actor_umo = f"{umo.rsplit(':', 1)[0]}:{actor_id}_{group_id}"
             exempt = bool(
                 actor_id
-                and actor_id in config.get("admins_id", [])
+                and actor_id in actor_config.get("admins_id", [])
                 and settings.get("wl_ignore_admin_on_group", False)
             )
             if settings.get("enable_id_white_list") and whitelist and not exempt:
                 if actor_umo not in whitelist and group_id not in whitelist:
                     return False
             for session in dict.fromkeys((umo, actor_umo)):
+                effective = config if session == umo else actor_config
+                plugins = effective.get("plugin_set", ["*"])
+                disabled = effective.get("disabled_plugins", []) if SessionPluginManager is None else []
+                # 4.30 在存在禁用项时展开列表中的通配符，再排除禁用插件。
+                all_plugins = "*" in plugins if disabled else plugins == ["*"]
+                if PLUGIN_NAME in disabled or (not all_plugins and PLUGIN_NAME not in plugins):
+                    return False
+                if SessionPluginManager is None:
+                    blacklist = {
+                        str(item).strip()
+                        for item in effective.get("platform_settings", {}).get("id_blacklist", [])
+                    }
+                    if session in blacklist or (group_id and group_id in blacklist):
+                        return False
+                    continue
                 if not await SessionServiceManager.is_session_enabled(session):
                     return False
                 if not await SessionPluginManager.is_plugin_enabled_for_session(
@@ -2763,30 +2761,6 @@ class QQGroupAdminPlugin(Star):
         for task in operations:
             task.cancel()
         await asyncio.gather(*operations, return_exceptions=True)
-
-
-def render_member_notice(
-    template: str,
-    member_openid: str,
-    *,
-    can_at: bool,
-    appid: str = "",
-) -> str:
-    """Render member placeholders for lifecycle notices."""
-    if can_at and member_openid:
-        member_value = f'<qqbot-at-user id="{member_openid}" />'
-    else:
-        member_value = member_openid or "未知成员"
-    avatar_value = ""
-    if appid and member_openid:
-        avatar_url = (
-            "https://q.qlogo.cn/qqapp/"
-            f"{quote(appid, safe='')}/{quote(member_openid, safe='')}/640"
-        )
-        avatar_value = f"![头像 #100px #100px]({avatar_url})"
-    return template.replace("{member_at}", member_value).replace(
-        "{member_avatar}", avatar_value
-    )
 
 
 def extract_mute_duration(
