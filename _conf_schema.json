@@ -313,7 +313,7 @@
                 "description": "违禁词禁言提示",
                 "type": "string",
                 "default": "",
-                "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
+                "hint": "禁言成功后发送 Markdown，支持 {member_at}、{member_avatar}、{count}（累计违规次数）、{duration}（禁言时长）和 {keyword}（命中词），留空关闭；同一条消息同时撤回时只发送本提示。例如：{member_at} 累计违规 {count} 次，已禁言 {duration}。"
               },
               "mute_keywords": {
                 "description": "消息违禁词",
@@ -817,7 +817,7 @@
                     "description": "违禁词禁言提示",
                     "type": "string",
                     "default": "",
-                    "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
+                    "hint": "禁言成功后发送 Markdown，支持 {member_at}、{member_avatar}、{count}（累计违规次数）、{duration}（禁言时长）和 {keyword}（命中词），留空关闭；同一条消息同时撤回时只发送本提示。例如：{member_at} 累计违规 {count} 次，已禁言 {duration}。"
                   },
                   "mute_keywords": {
                     "description": "消息违禁词",
@@ -1278,7 +1278,7 @@
         "description": "违禁词禁言提示",
         "type": "string",
         "default": "",
-        "hint": "禁言成功后发送 Markdown，支持 {member_at} 和 {member_avatar}，留空关闭。例如：发言者因触发违禁词已被禁言。"
+        "hint": "禁言成功后发送 Markdown，支持 {member_at}、{member_avatar}、{count}（累计违规次数）、{duration}（禁言时长）和 {keyword}（命中词），留空关闭；同一条消息同时撤回时只发送本提示。例如：{member_at} 累计违规 {count} 次，已禁言 {duration}。"
       },
       "mute_keywords": {
         "description": "消息违禁词",

@@ -7,6 +7,16 @@ import re
 TIME_PART_RE = re.compile(r"(\d+)\s*(天|日|小时|时|分钟|分|秒|s|m|h|d)", re.I)
 
 
+def format_duration(seconds: int) -> str:
+    """把秒数写成可读文本，如 3720 秒写成「1小时2分钟」，省略为 0 的单位。"""
+    parts = []
+    for size, unit in ((86400, "天"), (3600, "小时"), (60, "分钟"), (1, "秒")):
+        value, seconds = divmod(seconds, size)
+        if value:
+            parts.append(f"{value}{unit}")
+    return "".join(parts) or "0秒"
+
+
 def parse_duration(value: str) -> int:
     text = value.strip().lower()
     if text in {"0", "解除", "解禁", "取消"}:

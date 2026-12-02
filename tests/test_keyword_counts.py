@@ -37,6 +37,32 @@ class KeywordThresholdTests(IsolatedAsyncioTestCase):
             self.assertEqual(self.api.remove_members.await_count, int(index == 5))
         self.api.send_group_markdown.assert_awaited_once_with("g", "已禁言", msg_id="3")
 
+    async def test_mute_notice_renders_count_duration_and_keyword(self):
+        self.settings.update(
+            mute_keywords=["  ", "加群", "广告"],
+            keyword_mute_threshold=2,
+            keyword_mute_duration="1小时2分",
+            keyword_mute_notice="违规 {count} 次，禁言 {duration}，命中「{keyword}」",
+        )
+        await self.hit("1", "发广告")
+        self.api.send_group_markdown.assert_not_awaited()
+        await self.hit("2", "收费广告")
+        self.api.send_group_markdown.assert_awaited_once_with(
+            "g", "违规 2 次，禁言 1小时2分钟，命中「广告」", msg_id="2"
+        )
+
+    def test_format_duration_skips_zero_units(self):
+        from astrbot_plugin_qq_group_admin.durations import format_duration
+
+        for seconds, expected in (
+            (30, "30秒"),
+            (600, "10分钟"),
+            (3720, "1小时2分钟"),
+            (93784, "1天2小时3分钟4秒"),
+            (0, "0秒"),
+        ):
+            self.assertEqual(format_duration(seconds), expected)
+
     async def test_simultaneous_thresholds_prioritize_kick_and_ignore_replays(self):
         self.settings.update(
             mute_keywords=["广告"],
@@ -96,7 +122,7 @@ class KeywordThresholdTests(IsolatedAsyncioTestCase):
         self.api.mute_member.assert_awaited_once()
         self.api.recall_group_message.assert_awaited_once_with("g", "one")
         self.api.send_group_markdown.assert_awaited_once_with(
-            "g", "已撤回\n\n已禁言", msg_id="one"
+            "g", "已禁言", msg_id="one"
         )
 
     def test_record_scope_rolling_expiry_and_next_round(self):

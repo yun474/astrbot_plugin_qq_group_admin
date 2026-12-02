@@ -147,7 +147,11 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         first = self.message("大家好")
         await self.plugin.join_verify_guard(first)
         self.assertTrue(first.is_stopped())
-        self.assertIn("请先完成进群验证", self.api.send_group_markdown.await_args.args[1])
+        reminder = self.api.send_group_markdown.await_args.args[1]
+        self.assertIn("请先完成进群验证", reminder)
+        # 补发提醒不带按钮，应引导成员点击上方验证消息的按钮。
+        self.assertIn("点击上方验证消息的按钮", reminder)
+        self.assertNotIn("点击下方按钮", reminder)
         self.assertEqual(self.api.send_group_markdown.await_args.kwargs, {"msg_id": "m1"})
         second = self.message("在吗")
         await self.plugin.join_verify_guard(second)

@@ -114,11 +114,14 @@ def verify_keyboard(
     }
 
 
-def question_text(record: dict[str, Any]) -> str:
+def question_text(record: dict[str, Any], *, resend: bool = False) -> str:
     if record["mode"] == "custom":
         return f"{record['question']}\n（直接在群里发送答案即可）"
     if record.get("text_answer"):
         return f"{record['question']}\n（请直接在群里发送答案数字）"
+    if resend:
+        # 补发的提醒不带按钮，按钮仍在之前送达的验证消息上。
+        return f"{record['question']}\n（点击上方验证消息的按钮选择答案）"
     return f"{record['question']}\n（点击下方按钮选择答案）"
 
 
