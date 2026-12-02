@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
+import sqlite3
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,7 @@ from .callback_guard import ReviewCallbackGuard
 from .durations import parse_duration
 from .storage import PluginStorage
 from .group_config import GroupConfig
+from .keyword_counts import record_hits
 from .keyword_rules import JOIN_REGEX_KEYS, compile_join_pattern, match_join_rules
 from .join_verify import VERIFY_MODES, TIMEOUT_ACTIONS
 from .member_removal import MemberRemover, RemovalError
@@ -37,10 +39,11 @@ from .settings_menu import (
     KEYWORD_VALUES,
     WORD_LISTS,
     PAGES,
-    WORD_PAGES,
+    PAGE_ALIASES,
+    RULE_PAGES,
     link,
-    keyword_summary,
-    verify_summary,
+    rule_page_for,
+    rule_summary,
     word_page,
 )
 from .verify_flow import JoinVerifier
@@ -79,6 +82,7 @@ class FeatureDefinition:
     category: str
     default: bool = True
     inverted: bool = False
+    webui_template: str = ""
 
 
 FEATURES = (
@@ -91,47 +95,75 @@ FEATURES = (
         inverted=True,
     ),
     FeatureDefinition("禁言状态指令", "enable_mute_status_command", "成员管理"),
-    FeatureDefinition("群管指令", "enable_group_admin_commands", "群信息与权限"),
-    FeatureDefinition("入群申请通知", "enable_join_notice", "入群审批"),
-    FeatureDefinition("入群申请审批", "enable_join_reply_review", "入群审批"),
-    FeatureDefinition("成员进群通知", "enable_member_join_notice", "通知设置"),
-    FeatureDefinition("成员退群通知", "enable_member_leave_notice", "通知设置"),
+    FeatureDefinition("群管指令", "enable_group_admin_commands", "管理权限"),
+    FeatureDefinition("入群申请通知", "enable_join_notice", "入群管理"),
+    FeatureDefinition("入群申请审批", "enable_join_reply_review", "入群管理"),
     FeatureDefinition(
-        "入群关键词审批", "enable_join_keyword_review", "入群审批", default=False
+        "成员进群通知",
+        "enable_member_join_notice",
+        "成员管理",
+        webui_template="成员进退群通知 → 成员进群欢迎模板",
     ),
-    FeatureDefinition("违禁词禁言", "enable_keyword_mute", "发言管理", default=False),
-    FeatureDefinition("违禁词撤回", "enable_keyword_recall", "发言管理", default=False),
-    FeatureDefinition("踢人指令", "enable_kick_command", "成员管理"),
-    FeatureDefinition("群主/管理员可踢人", "allow_native_admin_kick", "群信息与权限"),
     FeatureDefinition(
-        "插件群管可踢人", "allow_plugin_admin_kick", "群信息与权限", default=False
+        "成员退群通知",
+        "enable_member_leave_notice",
+        "成员管理",
+        webui_template="成员进退群通知 → 成员退群通知模板",
+    ),
+    FeatureDefinition(
+        "入群关键词审批", "enable_join_keyword_review", "入群管理", default=False
+    ),
+    FeatureDefinition(
+        "违禁词禁言",
+        "enable_keyword_mute",
+        "发言管理",
+        default=False,
+        webui_template="关键词管理 → 违禁词禁言提示",
+    ),
+    FeatureDefinition(
+        "违禁词撤回",
+        "enable_keyword_recall",
+        "发言管理",
+        default=False,
+        webui_template="关键词管理 → 违禁词撤回提示",
+    ),
+    FeatureDefinition("踢人指令", "enable_kick_command", "成员管理"),
+    FeatureDefinition("群主/管理员可踢人", "allow_native_admin_kick", "管理权限"),
+    FeatureDefinition(
+        "插件群管可踢人", "allow_plugin_admin_kick", "管理权限", default=False
     ),
     FeatureDefinition("违禁词踢人", "enable_keyword_kick", "发言管理", default=False),
     FeatureDefinition(
         "关键词踢人通知", "enable_keyword_kick_notice", "发言管理", default=False
     ),
-    FeatureDefinition("LLM踢人工具", "enable_kick_tool", "LLM工具", default=False),
+    FeatureDefinition("LLM踢人工具", "enable_kick_tool", "AI 工具", default=False),
     FeatureDefinition(
         "群主增删群管",
         "allow_group_owner_manage_plugin_admins",
-        "群信息与权限",
+        "管理权限",
         default=False,
     ),
     FeatureDefinition(
         "管理员增删群管",
         "allow_group_admin_manage_plugin_admins",
-        "群信息与权限",
+        "管理权限",
         default=False,
     ),
     FeatureDefinition(
-        "严格工具权限", "strict_llm_permissions", "LLM工具", default=False
+        "严格工具权限", "strict_llm_permissions", "AI 工具", default=False
     ),
-    FeatureDefinition("进群验证", "enable_join_verify", "进群验证", default=False),
-    FeatureDefinition("LLM禁言工具", "enable_mute_tool", "LLM工具"),
-    FeatureDefinition("LLM解禁工具", "enable_unmute_tool", "LLM工具"),
-    FeatureDefinition("LLM禁言状态工具", "enable_mute_status_tool", "LLM工具"),
-    FeatureDefinition("LLM申请列表工具", "enable_join_list_tool", "LLM工具"),
-    FeatureDefinition("LLM申请审批工具", "enable_join_review_tool", "LLM工具"),
+    FeatureDefinition(
+        "进群验证",
+        "enable_join_verify",
+        "入群管理",
+        default=False,
+        webui_template="进群验证 → 验证题目模板",
+    ),
+    FeatureDefinition("LLM禁言工具", "enable_mute_tool", "AI 工具"),
+    FeatureDefinition("LLM解禁工具", "enable_unmute_tool", "AI 工具"),
+    FeatureDefinition("LLM禁言状态工具", "enable_mute_status_tool", "AI 工具"),
+    FeatureDefinition("LLM申请列表工具", "enable_join_list_tool", "AI 工具"),
+    FeatureDefinition("LLM申请审批工具", "enable_join_review_tool", "AI 工具"),
 )
 FEATURES_BY_NAME = {feature.name: feature for feature in FEATURES}
 
@@ -177,6 +209,10 @@ CONFIG_SECTIONS = {
     "enable_keyword_recall": "keyword_settings",
     "mute_keywords": "keyword_settings",
     "keyword_mute_duration": "keyword_settings",
+    "keyword_recall_notice": "keyword_settings",
+    "keyword_mute_notice": "keyword_settings",
+    "keyword_mute_threshold": "keyword_settings",
+    "keyword_kick_threshold": "keyword_settings",
     "enable_join_verify": "verify_settings",
     "verify_mode": "verify_settings",
     "arithmetic_ops": "verify_settings",
@@ -206,34 +242,33 @@ def format_feature_status(
     values: dict[str, bool],
     *,
     per_group: bool,
+    group_umo: str,
     page: str = "",
 ) -> str:
-    lines = [
-        f"# 🛡️ {page or '群管功能'}",
-        "",
-        f"当前配置：**{'分群' if per_group else '全局'}**",
-        "",
-    ]
+    scope = "分群" if per_group else "全局"
     if not page:
-        for index in range(0, len(PAGES), 2):
-            lines.append(
-                " · ".join(
-                    link(name, f"群管功能 {name}") for name in PAGES[index : index + 2]
-                )
-            )
-        return "\n".join(lines)
+        rows = [
+            link(name, "群管功能 " + name.replace(" ", "")) + "　　" + description
+            for name, description in PAGES.items()
+        ]
+        footer = f"本群UMO：`{group_umo}`  \n> 当前配置：{scope}"
+        return "\n\n".join(["## 群管功能", *rows, footer])
+    rows = []
     for feature in FEATURES:
-        if feature.category != page:
-            continue
-        enabled = values[feature.name]
-        status = "已开启" if enabled else "已关闭"
-        next_action = "关闭" if enabled else "开启"
-        lines.append(
-            f"{feature.name}："
-            + link(status, f"群管功能 {feature.name} {next_action}")
-            + "  "
-        )
-    return "\n".join(lines)
+        if feature.category == page:
+            enabled = values[feature.name]
+            action = "关闭" if enabled else "开启"
+            status = link(
+                "已开启" if enabled else "已关闭",
+                f"群管功能 {feature.name} {action}",
+            )
+            row = f"{feature.name}　{status}"
+            if feature.webui_template:
+                row += f"  \n> 可在 WebUI「{feature.webui_template}」自定义文案。"
+            rows.append(row)
+    return "\n\n".join(
+        [f"## {page}", *rows, f"> 当前配置：{scope}", link("返回首页", "群管功能")]
+    )
 
 
 def intent_value(value: Any) -> int:
@@ -404,44 +439,23 @@ def format_mute_status(result: dict[str, Any]) -> str:
 
 
 def format_group_admin_help(default_duration: str) -> str:
-    return (
-        "# 🛡️ QQ 群管帮助\n\n"
-        "@机器人后直接发送下列指令，无需添加 `/`；也可使用 AstrBot 中配置的唤醒词。\n\n"
-        "## 成员管理\n\n"
-        "> `禁言 @用户 [时间]`  \n"
-        f"> 禁言成员；不填时间默认 **{default_duration}**\n\n"
-        "> `解禁 @用户`  \n"
-        "> 解除成员禁言\n\n"
-        "> `禁言状态`  \n"
-        "> 查看全员禁言规则及被禁言成员\n\n"
-        "> `踢出 @用户` / `踢人 @用户`  \n"
-        "> 移出成员，使用权限可分别配置\n\n"
-        "## 群管管理\n\n"
-        "> `添加群管 @用户`  \n"
-        "> 添加本群插件群管；默认仅 AstrBot 管理员可用\n\n"
-        "> `删除群管 @用户`  \n"
-        "> 删除本群插件群管；可在配置中授权 QQ 群主或群管理员\n\n"
-        "> `群管列表`  \n"
-        "> 查看本群群管\n\n"
-        "> `群管功能`  \n"
-        "> 查看功能开关；点击蓝色状态填入切换指令，发送后生效\n\n"
-        "## 时间格式\n\n"
-        "支持 `30秒`、`10分`、`2小时`、`1天2小时`  \n"
-        "纯数字按分钟处理，例如 `30` 表示 **30分钟**\n\n"
-        "## 入群审批\n\n"
-        "点击申请通知下方的同意 / 拒绝按钮，直接完成审批。\n\n"
-        "第一行「群管同意 / 群管拒绝」：QQ 群主、QQ 群管理员可操作。\n\n"
-        "第二行「授权同意 / 授权拒绝」：发卡时的 AstrBot 管理员和本群插件群管可操作，点击时会再次检查授权。\n\n"
-        "拒绝并填写理由时，可引用申请通知回复 `拒绝 理由`。\n\n"
-        "## 进群验证\n\n"
-        "> `验证列表`  \n"
-        "> 查看本群未完成验证的成员\n\n"
-        "> `验证放行 @用户`  \n"
-        "> 跳过验证；验证失败被禁言的成员会同时解禁\n\n"
-        "> `重新验证 @用户`  \n"
-        "> 重新出题，答错次数清零\n\n"
-        "---\n\n"
-        "💡 AstrBot 管理员拥有全局权限；插件群管和 QQ 群主/管理员拥有本群普通群管权限。"
+    navigation = "　".join(
+        (
+            link("功能开关", "群管功能"),
+            link("规则设置", "群管帮助 规则设置"),
+            link("权限说明", "群管帮助 权限说明"),
+        )
+    )
+    return "\n\n".join(
+        (
+            "## 群管帮助",
+            f"**成员处置**　默认禁言 {default_duration}  \n"
+            "`禁言 @成员 10分`　`解禁 @成员`  \n`踢出 @成员`　`禁言状态`",
+            "**入群审批**  \n点申请卡片同意或拒绝。填写理由时，引用卡片回复 `拒绝 理由`。",
+            "**进群验证**  \n`验证列表`　`验证放行 @成员`　`重新验证 @成员`",
+            "**群管名单**  \n`群管列表`　`添加群管 @成员`　`删除群管 @成员`",
+            navigation,
+        )
     )
 
 
@@ -509,7 +523,7 @@ def review_quote(event: AstrMessageEvent) -> set[str] | None:
     PLUGIN_NAME,
     "yun474",
     "QQ 官方机器人群管理：禁言、入群申请审批、分群管理员与 LLM 工具",
-    "2.9.0",
+    "2.9.3",
 )
 class QQGroupAdminPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
@@ -1282,12 +1296,21 @@ class QQGroupAdminPlugin(Star):
         sender = event.get_sender_id()
         if not sender or sender == event.get_self_id():
             return
-        if (
-            event.is_at_or_wake_command
-            and re.match(r"^群管功能(?:\s|$)", event.get_message_str().strip())
-            and self._can_manage(event)
-        ):
-            return  # Let authorized users edit the word list without punishing its contents.
+        if event.is_at_or_wake_command:
+            command = event.get_message_str().split()
+            if (
+                command
+                and (
+                    command[0] == "群管功能"
+                    or (
+                        len(command) == 2
+                        and command[0] == "群管帮助"
+                        and command[1] in RULE_PAGES
+                    )
+                )
+                and self._can_manage(event)
+            ):
+                return
         text = "".join(
             part.text for part in event.get_messages() if isinstance(part, Plain)
         )
@@ -1317,9 +1340,40 @@ class QQGroupAdminPlugin(Star):
             return
         # Consume matched messages even if QQ rejects the mute, keeping commands/LLM silent.
         event.stop_event()
-        if recall_enabled and (mute_match or kick_match):
+        if getattr(self, "_draining_keywords", False) or getattr(
+            self, "_terminating", False
+        ):
+            return
+        # 计次提交与 QQ 处罚作为一个任务执行。卸载先等待已接手的任务，避免吞掉达标消息。
+        tasks = self.__dict__.setdefault("_keyword_tasks", set())
+        task = asyncio.create_task(
+            self._apply_keyword_actions(
+                event,
+                sender,
+                text,
+                mute_enabled and mute_match,
+                kick_match,
+                recall_enabled,
+            )
+        )
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        await asyncio.shield(task)
+
+    async def _apply_keyword_actions(
+        self,
+        event: AstrMessageEvent,
+        sender: str,
+        text: str,
+        mute_match: bool,
+        kick_match: bool,
+        recall: bool,
+    ) -> None:
+        notices = []
+        due = await self._keyword_actions_due(event, mute_match, kick_match, recall)
+        if "recall" in due:
             try:
-                # Never use a quoted message ID or a session's last message ID.
+                # 只撤回本次事件的消息，避免误撤被引用的消息。
                 message_id = getattr(event.message_obj, "message_id", "")
                 if not message_id:
                     raise ValueError("当前消息缺少消息 ID，无法撤回")
@@ -1331,49 +1385,112 @@ class QQGroupAdminPlugin(Star):
                 )
             except Exception:
                 logger.exception("[%s] 违禁词消息撤回失败", PLUGIN_NAME)
-        if kick_match:
+            else:
+                notices.append(self._event_setting(event, "keyword_recall_notice", ""))
+        if "kick" in due:
+            await self._handle_keyword_kick(event, sender, text, due["kick"])
+        elif (
+            "mute" in due
+            and self._event_feature_setting(event, "enable_keyword_mute", False)
+            and self._event_setting(event, "keyword_mute_threshold", 1) == due["mute"]
+        ):
             try:
-                result = await self.remover.remove(
-                    event.get_platform_id(),
-                    event.get_group_id(),
-                    sender,
-                    "keyword:" + str(event.message_obj.message_id),
-                    name_hint=event_member_name(event, sender),
-                    fallback_key="keyword_mute_duration",
-                    can_execute=lambda: (
-                        self._event_feature_setting(event, "enable_keyword_kick", False)
-                        and contains_keyword(
-                            text, self._event_setting(event, "kick_keywords", [])
-                        )
-                    ),
+                seconds = parse_duration(
+                    str(self._event_setting(event, "keyword_mute_duration", "10分"))
                 )
-            except RemovalError as exc:
-                result = {**exc.member, "error": str(exc)}
-                logger.warning("[%s] 关键词移出未完成：%s", PLUGIN_NAME, exc)
+                self._validate_duration(seconds, self._event_group_umo(event))
+                if seconds == 0:
+                    raise ValueError("违禁词禁言时长必须大于 0")
+                await self._mute(event, event.get_group_id(), sender, seconds)
             except Exception:
-                logger.exception("[%s] 关键词自动踢人失败", PLUGIN_NAME)
-                return
-            if self._event_feature_setting(event, "enable_keyword_kick_notice", False):
-                await self._send_kick_notice(
-                    event.get_platform_id(),
-                    event.get_group_id(),
-                    [result],
-                    "关键词踢人",
-                    event=event,
+                logger.exception("[%s] 违禁词自动禁言失败", PLUGIN_NAME)
+            else:
+                notices.append(self._event_setting(event, "keyword_mute_notice", ""))
+
+        # 两项操作都完成后合并提示，避免重复刷屏。
+        content = "\n".join(line.strip() for line in notices if line and line.strip())
+        if content:
+            try:
+                api = QQGroupManageAPI(self._platform(event).client)
+                await asyncio.wait_for(
+                    api.send_group_text(
+                        event.get_group_id(),
+                        content,
+                        msg_id=str(getattr(event.message_obj, "message_id", "") or ""),
+                    ),
+                    timeout=10,
                 )
-            return
-        if not mute_enabled or not mute_match:
-            return
+            except Exception:
+                logger.exception("[%s] 发送违禁词处理提示失败", PLUGIN_NAME)
+
+    async def _keyword_actions_due(
+        self, event: AstrMessageEvent, mute_match: bool, kick_match: bool, recall: bool
+    ) -> dict[str, int]:
+        limits = {"recall": 1} if recall else {}
+        for action, matched in (("mute", mute_match), ("kick", kick_match)):
+            if matched:
+                limit = self._event_setting(event, f"keyword_{action}_threshold", 1)
+                if type(limit) is int and limit >= 1:
+                    limits[action] = limit
+                else:
+                    logger.warning(
+                        "[%s] 关键词处罚次数必须为正整数：%s", PLUGIN_NAME, action
+                    )
+        if not limits:
+            return {}
+        message_id = getattr(event.message_obj, "message_id", "")
+        if not message_id:
+            # 缺失 ID 时无法撤回、累计或去重，保留旧版单次禁言行为。
+            logger.warning("[%s] 缺少消息 ID，跳过关键词计次", PLUGIN_NAME)
+            return {"mute": 1} if limits.get("mute") == 1 else {}
         try:
-            seconds = parse_duration(
-                str(self._event_setting(event, "keyword_mute_duration", "10分"))
+            actions = await asyncio.to_thread(
+                record_hits,
+                self.storage.path.with_name("keyword_hits.sqlite3"),
+                self._event_group_umo(event),
+                event.get_sender_id(),
+                str(message_id),
+                limits,
             )
-            self._validate_duration(seconds, self._event_group_umo(event))
-            if seconds == 0:
-                raise ValueError("违禁词禁言时长必须大于 0")
-            await self._mute(event, event.get_group_id(), sender, seconds)
+            return {action: limits[action] for action in actions}
+        except (OSError, sqlite3.Error):
+            logger.exception("[%s] 保存关键词次数失败，跳过累计处罚", PLUGIN_NAME)
+            return {"recall": 1} if recall else {}
+
+    async def _handle_keyword_kick(
+        self, event: AstrMessageEvent, sender: str, text: str, threshold: int
+    ) -> None:
+        try:
+            result = await self.remover.remove(
+                event.get_platform_id(),
+                event.get_group_id(),
+                sender,
+                "keyword:" + str(event.message_obj.message_id),
+                name_hint=event_member_name(event, sender),
+                fallback_key="keyword_mute_duration",
+                can_execute=lambda: (
+                    self._event_feature_setting(event, "enable_keyword_kick", False)
+                    and self._event_setting(event, "keyword_kick_threshold", 1)
+                    == threshold
+                    and contains_keyword(
+                        text, self._event_setting(event, "kick_keywords", [])
+                    )
+                ),
+            )
+        except RemovalError as exc:
+            result = {**exc.member, "error": str(exc)}
+            logger.warning("[%s] 关键词移出未完成：%s", PLUGIN_NAME, exc)
         except Exception:
-            logger.exception("[%s] 违禁词自动禁言失败", PLUGIN_NAME)
+            logger.exception("[%s] 关键词自动踢人失败", PLUGIN_NAME)
+            return
+        if self._event_feature_setting(event, "enable_keyword_kick_notice", False):
+            await self._send_kick_notice(
+                event.get_platform_id(),
+                event.get_group_id(),
+                [result],
+                "关键词踢人",
+                event=event,
+            )
 
     def _review_action_match(self, event: AstrMessageEvent) -> re.Match | None:
         action_text = review_action_text(event)
@@ -1636,18 +1753,56 @@ class QQGroupAdminPlugin(Star):
         yield event.plain_result(content)
 
     @filter.command("群管帮助")
-    async def group_admin_help(self, event: AstrMessageEvent) -> None:
+    async def group_admin_help(self, event: AstrMessageEvent, page: str = "") -> None:
         if not self._is_qq_group(event):
             yield event.plain_result("该指令仅支持已启用的 QQ 官方机器人群聊。")
             return
-        if not self._event_feature_setting(event, "enable_group_admin_commands"):
+        help_enabled = self._event_feature_setting(event, "enable_group_admin_commands")
+        if not help_enabled and page not in RULE_PAGES:
             return
-        default_duration = str(
-            self._event_setting(event, "default_mute_duration", "1分") or "1分"
-        )
-        yield event.plain_result(
-            format_group_admin_help(default_duration)
-        ).use_markdown(True)
+        if not page:
+            duration = str(
+                self._event_setting(event, "default_mute_duration", "1分") or "1分"
+            )
+            content = format_group_admin_help(duration)
+        elif page == "权限说明":
+            content = (
+                "## 权限说明\n\n"
+                "**全局配置**　AstrBot 管理员可修改。\n\n"
+                "**本群管理**　分群模式下，QQ 群主、管理员和插件群管可管理本群设置。\n\n"
+                "**踢出与群管授权**　见「管理权限」中的独立开关。\n\n"
+                "**审批按钮**　群主或群管理员用「群管同意 / 拒绝」；"
+                "获授权的 AstrBot 管理员和本群插件群管用「授权同意 / 拒绝」。"
+            )
+        elif page in RULE_PAGES:
+            if not self._can_manage(event):
+                yield event.plain_result("你没有本群群管权限。")
+                return
+            scope = (
+                "分群"
+                if self._config("enable_per_group_feature_settings", False)
+                else "全局"
+            )
+            if page == "规则设置":
+                body = "\n\n".join(
+                    link(name, f"群管帮助 {name}")
+                    for name in ("词表", "处罚次数", "验证规则")
+                )
+            else:
+                body = rule_summary(
+                    page, lambda key, default: self._event_setting(event, key, default)
+                )
+                body += "\n\n" + link("返回规则设置", "群管帮助 规则设置")
+            content = f"## {page}\n\n> 当前配置：{scope}\n\n{body}"
+        else:
+            content = "没有这个帮助分类。"
+        if page:
+            content += "\n\n" + (
+                link("返回帮助", "群管帮助")
+                if help_enabled
+                else link("返回群管功能", "群管功能")
+            )
+        yield event.plain_result(content).use_markdown(True)
 
     @filter.command("群管功能")
     async def group_feature_settings(
@@ -1662,6 +1817,10 @@ class QQGroupAdminPlugin(Star):
             yield event.plain_result("该指令仅支持已启用的 QQ 官方机器人群聊。")
             return
         per_group = bool(self._config("enable_per_group_feature_settings", False))
+        if feature_name == "AI" and action == "工具" and not value:
+            feature_name, action = "AI 工具", ""
+        if not action and not value:
+            feature_name = PAGE_ALIASES.get(feature_name, feature_name)
         page_requested = feature_name in PAGES and not action and not value
         changing = bool(feature_name or action) and not (
             page_requested
@@ -1687,7 +1846,7 @@ class QQGroupAdminPlugin(Star):
             parts = event.get_message_str().strip().split(maxsplit=3)
             if parts and parts[0] == "群管功能" and len(parts) == 4:
                 value = parts[3]
-            kick_setting = feature_name == "踢人词" or (
+            kick_setting = feature_name in {"踢人词", "踢出触发次数"} or (
                 KEYWORD_VALUES.get(feature_name, "").startswith("verify_")
                 and (value == "移出群聊" or self._verification_can_kick(event))
             )
@@ -1702,12 +1861,8 @@ class QQGroupAdminPlugin(Star):
                 yield event.plain_result(f"配置未修改：{exc}")
                 return
             if action not in {"", "查看"}:
-                page = WORD_PAGES.get(feature_name, "进群验证")
-                if feature_name in {"进群匹配模式", "白黑词优先级"}:
-                    page = "入群审批"
-                elif feature_name == "违禁词时长":
-                    page = "发言管理"
-                result += "\n\n" + link("返回分类", f"群管功能 {page}")
+                page = rule_page_for(feature_name)
+                result += "\n\n" + link("返回" + page, f"群管帮助 {page}")
             yield event.plain_result(result).use_markdown(True)
             return
 
@@ -1748,7 +1903,7 @@ class QQGroupAdminPlugin(Star):
         yield event.plain_result(
             f"{feature.name}已{'开启' if enabled else '关闭'}。"
             + "\n\n"
-            + link("返回分类", f"群管功能 {feature.category}")
+            + link("返回分类", "群管功能 " + feature.category.replace(" ", ""))
         ).use_markdown(True)
 
     def _feature_page(self, event: AstrMessageEvent, page: str = "") -> str:
@@ -1759,67 +1914,12 @@ class QQGroupAdminPlugin(Star):
                 continue
             raw = self._event_feature_setting(event, feature.key, feature.default)
             values[feature.name] = not raw if feature.inverted else raw
-        content = format_feature_status(
+        return format_feature_status(
             values,
             per_group=per_group,
+            group_umo=self._event_group_umo(event),
             page=page,
         )
-        if page in {"入群审批", "发言管理"}:
-            content += keyword_summary(
-                {
-                    **{
-                        key: self._event_setting(event, key, [])
-                        for key in WORD_LISTS.values()
-                    },
-                    "join_keyword_priority": self._event_setting(
-                        event, "join_keyword_priority", "黑词优先"
-                    ),
-                    "join_keyword_match_mode": self._event_setting(
-                        event, "join_keyword_match_mode", "包含匹配"
-                    ),
-                    "keyword_mute_duration": self._event_setting(
-                        event, "keyword_mute_duration", "10分"
-                    ),
-                },
-                page,
-            )
-        elif page == "进群验证":
-            content += verify_summary(
-                self._event_setting(event, "verify_mode", "算术题"),
-                {
-                    key: self._event_setting(event, key, default)
-                    for key, default in {
-                        "verify_fail_action": "禁言",
-                        "verify_timeout_action": "按失败禁言",
-                        "verify_max_failures": 3,
-                        "verify_fail_mute_duration": "1天",
-                        "verify_timeout_minutes": 10,
-                    }.items()
-                },
-            )
-        elif page == "成员管理":
-            content += "\n\n" + " · ".join(
-                link(name, command)
-                for name, command in (
-                    ("禁言", "禁言 "),
-                    ("解禁", "解禁 "),
-                    ("踢出", "踢出 "),
-                    ("禁言状态", "禁言状态"),
-                )
-            )
-        elif page == "群信息与权限":
-            content += "\n\n群 UMO：`" + self._event_group_umo(event) + "`\n\n"
-            content += " · ".join(
-                link(name, command)
-                for name, command in (
-                    ("群管列表", "群管列表"),
-                    ("添加群管", "添加群管 "),
-                    ("删除群管", "删除群管 "),
-                )
-            )
-        if page:
-            content += "\n\n" + link("返回首页", "群管功能")
-        return content.replace("\n", "  \n")
 
     def _save_setting(self, event: AstrMessageEvent, key: str, value: Any) -> None:
         if self._config("enable_per_group_feature_settings", False):
@@ -1871,7 +1971,9 @@ class QQGroupAdminPlugin(Star):
             current = (
                 mode
                 if key == "join_keyword_match_mode"
-                else self._event_setting(event, key)
+                else self._event_setting(
+                    event, key, 1 if key.endswith("_threshold") else None
+                )
             )
             return f"{name}：{current}"
         if action != "设置":
@@ -1885,9 +1987,14 @@ class QQGroupAdminPlugin(Star):
         elif key == "verify_timeout_action":
             if value not in TIMEOUT_ACTIONS:
                 raise ValueError("请选择 " + " 或 ".join(TIMEOUT_ACTIONS))
-        elif key in {"verify_max_failures", "verify_timeout_minutes"}:
+        elif key in {
+            "keyword_mute_threshold",
+            "keyword_kick_threshold",
+            "verify_max_failures",
+            "verify_timeout_minutes",
+        }:
             value = int(value)
-            minimum = 1 if key == "verify_max_failures" else 0
+            minimum = 0 if key == "verify_timeout_minutes" else 1
             if value < minimum:
                 raise ValueError(f"数值必须大于等于 {minimum}")
         elif key == "verify_mode":
@@ -2642,6 +2749,10 @@ class QQGroupAdminPlugin(Star):
                 setattr(client, attr, old_handler)
 
     async def terminate(self) -> None:
+        self._draining_keywords = True
+        await asyncio.gather(
+            *getattr(self, "_keyword_tasks", ()), return_exceptions=True
+        )
         self._terminating = True
         for state in self._patched.values():
             self._restore_client_handlers(state)
