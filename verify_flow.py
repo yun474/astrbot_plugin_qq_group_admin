@@ -253,7 +253,7 @@ class JoinVerifier:
             await send_member_notice(
                 QQGroupManageAPI(platform.client),
                 event.get_group_id(),
-                "请先完成进群验证再发言：\n" + question_text(record),
+                "请先完成进群验证再发言：\n" + question_text(record, resend=True),
                 record["member_openid"],
                 appid=str(getattr(platform, "appid", "") or ""),
                 msg_id=str(event.message_obj.message_id),

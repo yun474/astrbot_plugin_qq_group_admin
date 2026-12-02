@@ -56,7 +56,7 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_configured_successful_actions_are_announced(self):
         self.settings["enable_keyword_recall"] = True
         for recall_text, mute_text, recall_ok, mute_ok, expected in (
-            ("撤回提醒", "禁言提醒", True, True, "撤回提醒\n\n禁言提醒"),
+            ("撤回提醒", "禁言提醒", True, True, "禁言提醒"),
             ("撤回提醒", "禁言提醒", False, True, "禁言提醒"),
             ("撤回提醒", "禁言提醒", True, False, "撤回提醒"),
             ("撤回提醒", "禁言提醒", False, False, ""),
@@ -88,16 +88,20 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.context.get_platform_inst.return_value.appid = "app"
         self.settings.update(
             enable_keyword_recall=True,
-            keyword_recall_notice="**已撤回** {member_avatar}",
-            keyword_mute_notice="{member_at} 已禁言",
+            keyword_recall_notice="{member_at} **已撤回** {member_avatar}",
+            keyword_mute_notice="{member_at} 已禁言 {member_avatar}",
         )
         event = self.event(sender="sender")
         event.message_obj.message_id = "current"
         await self.plugin.keyword_mute(event)
         self.api.send_group_markdown.assert_awaited_once()
         args, kwargs = self.api.send_group_markdown.await_args
-        self.assertIn("**已撤回** ![头像 #100px #100px](https://q.qlogo.cn/qqapp/app/sender/640)", args[1])
-        self.assertIn('<qqbot-at-user id="sender" /> 已禁言', args[1])
+        # 同时撤回和禁言时只发禁言提示，成员只被艾特一次。
+        self.assertEqual(
+            args[1],
+            '<qqbot-at-user id="sender" /> 已禁言 '
+            "![头像 #100px #100px](https://q.qlogo.cn/qqapp/app/sender/640)",
+        )
         self.assertEqual(kwargs, {"msg_id": "current"})
         self.api.send_group_text.assert_not_awaited()
 

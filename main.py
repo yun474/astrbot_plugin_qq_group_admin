@@ -26,7 +26,7 @@ else:
 
 from .api import QQGroupManageAPI
 from .callback_guard import ReviewCallbackGuard
-from .durations import parse_duration
+from .durations import format_duration, parse_duration
 from .storage import PluginStorage
 from .group_config import GroupConfig
 from .keyword_counts import record_hits
@@ -278,10 +278,18 @@ def intent_value(value: Any) -> int:
     return raw if isinstance(raw, int) else 0
 
 
+def find_keyword(text: str, words: list[str]) -> str:
+    """返回第一个命中的词条（按字面子串、忽略大小写），未命中返回空字符串。"""
+    text = text.casefold()
+    return next(
+        (word.strip() for word in words if word.strip() and word.strip().casefold() in text),
+        "",
+    )
+
+
 def contains_keyword(text: str, words: list[str]) -> bool:
     """Match literal substrings, ignoring empty entries and letter case."""
-    text = text.casefold()
-    return any(word.strip().casefold() in text for word in words if word.strip())
+    return bool(find_keyword(text, words))
 
 
 def join_keyword_decision(
@@ -523,7 +531,7 @@ def review_quote(event: AstrMessageEvent) -> set[str] | None:
     PLUGIN_NAME,
     "yun474",
     "QQ 官方机器人群管理：禁言、入群申请审批、分群管理员与 LLM 工具",
-    "2.9.4",
+    "2.9.5",
 )
 class QQGroupAdminPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
@@ -1343,7 +1351,7 @@ class QQGroupAdminPlugin(Star):
         kick_match: bool,
         recall: bool,
     ) -> None:
-        notices = []
+        recall_notice = mute_notice = ""
         due = await self._keyword_actions_due(event, mute_match, kick_match, recall)
         if "recall" in due:
             try:
@@ -1360,7 +1368,9 @@ class QQGroupAdminPlugin(Star):
             except Exception:
                 logger.exception("[%s] 违禁词消息撤回失败", PLUGIN_NAME)
             else:
-                notices.append(self._event_setting(event, "keyword_recall_notice", ""))
+                recall_notice = str(
+                    self._event_setting(event, "keyword_recall_notice", "") or ""
+                ).strip()
         if "kick" in due:
             await self._handle_keyword_kick(event, sender, text, due["kick"])
         elif (
@@ -1379,10 +1389,20 @@ class QQGroupAdminPlugin(Star):
             except Exception:
                 logger.exception("[%s] 违禁词自动禁言失败", PLUGIN_NAME)
             else:
-                notices.append(self._event_setting(event, "keyword_mute_notice", ""))
+                keyword = find_keyword(
+                    text, self._event_setting(event, "mute_keywords", [])
+                )
+                # 禁言只在累计次数恰好达到门槛时执行，此时累计次数即门槛值。
+                mute_notice = (
+                    str(self._event_setting(event, "keyword_mute_notice", "") or "")
+                    .strip()
+                    .replace("{count}", str(due["mute"]))
+                    .replace("{duration}", format_duration(seconds))
+                    .replace("{keyword}", keyword)
+                )
 
-        # 两项操作都完成后合并提示，避免重复刷屏。
-        content = "\n\n".join(line.strip() for line in notices if line and line.strip())
+        # 同一条消息只发一条提示：禁言提示已涵盖处理结果，有禁言提示时不再附带撤回提示。
+        content = mute_notice or recall_notice
         if content:
             try:
                 platform = self._platform(event)
