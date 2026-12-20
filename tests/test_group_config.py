@@ -415,6 +415,25 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
             ["old white"],
         )
 
+    async def test_announcement_tool_is_opt_in_and_persists_per_group(self):
+        self.migrate()
+        key = "enable_announcement_tool"
+        self.assertFalse(self.store.data["global_settings"]["llm_tool_settings"][key])
+        self.assertIn(
+            "LLM群公告工具　[已关闭]",
+            self.plugin._feature_page(self.event(), "AI 工具"),
+        )
+        await self.command(self.event(), "LLM群公告工具", "开启")
+        self.plugin.config = AstrBotConfig(str(self.path), schema=SCHEMA)
+        self.assertTrue(self.plugin._event_feature_setting(self.event(), key, False))
+        self.assertFalse(
+            self.plugin._event_feature_setting(self.event("other"), key, False)
+        )
+        profile = GroupConfig(self.plugin.config).profile("p:GroupMessage:g")
+        del profile["llm_tool_settings"][key]
+        GroupConfig(self.plugin.config).migrate(self.storage, self.context)
+        self.assertFalse(profile["llm_tool_settings"][key])
+
     async def test_group_recall_switch_is_saved_independently(self):
         self.migrate()
         await self.command(self.event(), "违禁词撤回", "开启")

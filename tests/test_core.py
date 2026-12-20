@@ -519,6 +519,7 @@ class CoreTests(unittest.TestCase):
             "mute_tool",
             "unmute_tool",
             "mute_status_tool",
+            "list_announcements_tool",
             "list_join_requests_tool",
             "review_join_request_tool",
         )
