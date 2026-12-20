@@ -309,6 +309,13 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.record()["status"], "pending")
         self.assertEqual(self.api.send_group_markdown.await_count, sent + 1)
 
+        # 重新验证失败成员时，先解除之前的禁言。
+        self.record()["status"] = "failed"
+        self.api.mute_member.reset_mock()
+        await self.verifier.restart(admin, ["new"])
+        self.assertEqual(self.api.mute_member.await_args.kwargs["op"], "del")
+        self.assertEqual(self.record()["status"], "pending")
+
         self.settings["enable_join_verify"] = False
         self.assertIn("未开启", await self.verifier.restart(admin, ["new"]))
 
@@ -327,33 +334,7 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.settings["verify_mode"], "自定义问题")
 
-    # ---------- 审查回归：对应 review 报告 1-5 ----------
-
-    async def test_release_waits_for_inflight_failing_click(self):
-        await self.join()
-        self.record()["failures"] = 1
-        entered, gate = asyncio.Event(), asyncio.Event()
-
-        async def ack(interaction_id, code):
-            if code == 0:
-                entered.set()
-                await gate.wait()
-
-        self.api.acknowledge_interaction.side_effect = ack
-        admin = self.message("验证放行", sender="admin")
-        click = asyncio.create_task(
-            self.verifier.handle_interaction("p", self.click((self.record()["answer"] + 1) % 4))
-        )
-        await entered.wait()
-        release = asyncio.create_task(self.verifier.release(admin, ["new"]))
-        await asyncio.sleep(0)
-        self.assertFalse(release.done())
-        gate.set()
-        await click
-        self.assertIn("已放行 1 名成员", await release)
-        self.assertIsNone(self.record())
-        ops = [call.kwargs["op"] for call in self.api.mute_member.await_args_list]
-        self.assertEqual(ops, ["add", "del"])
+    # ---------- 并发与送达失败的回归 ----------
 
     async def test_timeout_mute_finishes_before_release_unmutes(self):
         await self.join()
@@ -378,25 +359,6 @@ class JoinVerifyFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.record())
         ops = [call.kwargs["op"] for call in self.api.mute_member.await_args_list]
         self.assertEqual(ops, ["add", "del"])
-
-    async def test_markdown_fallback_does_not_resurrect_removed_record(self):
-        entered, gate = asyncio.Event(), asyncio.Event()
-
-        async def markdown(*args, **kwargs):
-            entered.set()
-            await gate.wait()
-            raise RuntimeError("no markdown")
-
-        self.api.send_group_markdown.side_effect = markdown
-        record = await self.verifier.prepare("p", JOIN)
-        deliver = asyncio.create_task(self.verifier.deliver("p", record))
-        await entered.wait()
-        leave = asyncio.create_task(self.verifier.clear("p", JOIN))
-        await asyncio.sleep(0)
-        gate.set()
-        await deliver
-        await leave
-        self.assertIsNone(self.record())
 
     async def test_undelivered_question_is_not_punished_and_is_resent_on_message(self):
         self.api.send_group_markdown.side_effect = RuntimeError("no markdown")

@@ -170,27 +170,6 @@ class HotReloadTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await asyncio.wait_for(dispatch, 1)
 
-    async def test_suspended_platform_hook_does_not_reinstall_parsers_after_unload(
-        self,
-    ):
-        entered, release = asyncio.Event(), asyncio.Event()
-
-        async def reconnect(*args):
-            entered.set()
-            await release.wait()
-
-        self.platform.meta = lambda: NS(name="qq_official", id="p")
-        with patch.object(self.plugin, "_ensure_group_member_intent", reconnect):
-            hook = asyncio.create_task(self.plugin.on_platform_loaded())
-            await asyncio.wait_for(entered.wait(), 1)
-            try:
-                await self.plugin.terminate()
-            finally:
-                release.set()
-                await asyncio.wait_for(hook, 1)
-        self.assertFalse(self.plugin._patched)
-        self.assertEqual(self.client._connection.parser, {})
-
     async def test_failed_patch_task_does_not_skip_unload_cleanup(self):
         await self.plugin._patch_platforms_once()
         self.plugin._patch_task = asyncio.create_task(

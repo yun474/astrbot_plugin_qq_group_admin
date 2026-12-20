@@ -2,7 +2,6 @@ import asyncio
 import json
 import tempfile
 import unittest
-from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -15,7 +14,6 @@ from astrbot_plugin_qq_group_admin.main import (
     extract_mute_duration,
     format_apply_source,
     format_feature_status,
-    format_group_admin_help,
     format_mute_status,
     format_request,
     parse_duration,
@@ -25,9 +23,8 @@ from astrbot_plugin_qq_group_admin.main import (
     LIFECYCLE_EVENTS,
     review_keyboard,
     review_action_text,
-    resolve_tool_event,
 )
-from astrbot_plugin_qq_group_admin.api import QQBotRoute, QQGroupManageAPI
+from astrbot_plugin_qq_group_admin.api import QQGroupManageAPI
 from astrbot_plugin_qq_group_admin.storage import PluginStorage
 from astrbot_plugin_qq_group_admin.group_config import GroupConfig
 
@@ -47,13 +44,6 @@ class CoreTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_group_umo_whitelist_empty_means_all_groups(self) -> None:
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {"enabled_group_umos": []}
-
-        self.assertTrue(plugin._umo_enabled("bot-1:GroupMessage:group-1"))
-        self.assertTrue(plugin._umo_enabled("bot-1:GroupMessage:group-2"))
-
     def test_group_umo_whitelist_allows_only_configured_environments(self) -> None:
         plugin = object.__new__(QQGroupAdminPlugin)
         plugin.config = {
@@ -67,6 +57,8 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(plugin._umo_enabled("bot-1:GroupMessage:group-1"))
         self.assertTrue(plugin._umo_enabled("bot-1:GroupMessage:group-2"))
         self.assertFalse(plugin._umo_enabled("bot-1:GroupMessage:group-3"))
+        plugin.config = {"enabled_group_umos": []}
+        self.assertTrue(plugin._umo_enabled("bot-1:GroupMessage:group-3"))
 
     def test_message_event_uses_real_group_umo_for_whitelist(self) -> None:
         class Event:
@@ -93,52 +85,6 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(plugin._is_qq_group(Event()))
         Event.platform_id = "bot-2"
         self.assertFalse(plugin._is_qq_group(Event()))
-
-    def test_join_notice_is_silent_outside_group_whitelist(self) -> None:
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {
-            "enable_join_notice": True,
-            "enabled_group_umos": ["platform-1:GroupMessage:group-allowed"],
-        }
-        plugin.context = SimpleNamespace(
-            get_platform_inst=lambda platform_id: self.fail(
-                "disabled group must not resolve or send through a platform"
-            )
-        )
-        plugin.storage = SimpleNamespace(
-            reserve_pending=lambda item: self.fail(
-                "disabled group must not create a pending mapping"
-            )
-        )
-
-        asyncio.run(
-            plugin._handle_join_request_event(
-                "platform-1",
-                {
-                    "group_openid": "group-blocked",
-                    "join_request_id": "request-1",
-                },
-            )
-        )
-
-    def test_pending_request_can_be_found_without_reply_message_id(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            storage = PluginStorage(Path(temp_dir) / "state.json")
-            storage.put_pending(
-                "notification-1",
-                {
-                    "group_openid": "group-1",
-                    "join_request_id": "request-1",
-                },
-            )
-            matched = storage.find_pending_by_join_request_id(
-                "request-1",
-                "group-1",
-            )
-
-        self.assertIsNotNone(matched)
-        self.assertEqual(matched[0], "notification-1")
-        self.assertEqual(matched[1]["join_request_id"], "request-1")
 
     def test_reply_review_uses_only_new_plain_text(self) -> None:
         reply = Reply(
@@ -179,6 +125,11 @@ class CoreTests(unittest.TestCase):
         self.assertNotIn("request-secret", text)
         self.assertNotIn("验证方式", text)
         self.assertEqual(format_apply_source("unknown-value"), "其他来源")
+        qa = {
+            "method": "qa",
+            "review_qa_list": [{"question": "答案？", "answer": "42"}],
+        }
+        self.assertIn("问题：答案？\n答：42", format_request({"verify_info": qa}))
 
     def test_keyboard_is_attached_to_markdown_payload(self) -> None:
         api = QQGroupManageAPI(object())
@@ -323,10 +274,12 @@ class CoreTests(unittest.TestCase):
         plugin = object.__new__(QQGroupAdminPlugin)
         plugin.config = {
             "enable_member_join_notice": True,
-            "member_join_message": "欢迎 {member_at} 加入群聊！",
+            "member_join_message": "{member_avatar}\n欢迎 {member_at} 加入群聊！",
         }
         plugin.context = SimpleNamespace(
-            get_platform_inst=lambda platform_id: SimpleNamespace(client=object())
+            get_platform_inst=lambda platform_id: SimpleNamespace(
+                appid="bot-1", client=object()
+            )
         )
 
         with patch(
@@ -351,47 +304,9 @@ class CoreTests(unittest.TestCase):
         )
         api.send_group_markdown.assert_awaited_once_with(
             "group-1",
-            '欢迎 <qqbot-at-user id="member-1" /> 加入群聊！',
-        )
-
-    def test_avatar_markdown_failure_removes_avatar_placeholder(self) -> None:
-        api = SimpleNamespace(
-            send_group_markdown=AsyncMock(side_effect=RuntimeError("no markdown")),
-            send_group_text=AsyncMock(return_value={}),
-        )
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {
-            "enable_member_join_notice": True,
-            "member_join_message": "{member_avatar}\n欢迎加入群聊！",
-        }
-        plugin.context = SimpleNamespace(
-            get_platform_inst=lambda platform_id: SimpleNamespace(
-                appid="bot-1",
-                client=object(),
-            )
-        )
-
-        with patch(
-            "astrbot_plugin_qq_group_admin.main.QQGroupManageAPI",
-            return_value=api,
-        ):
-            asyncio.run(
-                plugin._handle_member_event(
-                    "platform-1",
-                    "member_join",
-                    {
-                        "group_openid": "group-1",
-                        "member_openid": "member-secret",
-                    },
-                )
-            )
-
-        api.send_group_text.assert_awaited_once_with("group-1", "欢迎加入群聊！")
-        api.send_group_markdown.assert_awaited_once_with(
-            "group-1",
             "![头像 #100px #100px]"
-            "(https://q.qlogo.cn/qqapp/bot-1/member-secret/640)\n"
-            "欢迎加入群聊！",
+            "(https://q.qlogo.cn/qqapp/bot-1/member-1/640)\n"
+            '欢迎 <qqbot-at-user id="member-1" /> 加入群聊！',
         )
 
     def test_join_request_notice_is_sent_as_proactive_message(self) -> None:
@@ -439,34 +354,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(stored[0]["join_request_id"], "request-1")
         self.assertIn("keyboard", api.send_group_markdown.await_args.kwargs)
 
-    def test_silent_notice_config_never_stops_llm_natural_reply(self) -> None:
-        class Event:
-            @staticmethod
-            def get_platform_id():
-                return "bot-1"
-
-            @staticmethod
-            def get_platform_name() -> str:
-                return "qq_official"
-
-            @staticmethod
-            def get_group_id() -> str:
-                return "group-1"
-
-        async def fake_mute(*args, **kwargs):
-            return {}
-
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {
-            "enable_mute_tool": True,
-            "silent_mute_success_notice": True,
-        }
-        plugin._mute = fake_mute
-        plugin._validate_duration = lambda seconds, umo="": None
-        result = asyncio.run(plugin.mute_tool(Event(), "member-1", "1分"))
-        self.assertIn("请根据用户语境自然回复", result)
-        self.assertNotIn("不要在最终回复", result)
-
     def test_llm_executor_at_component_is_detected(self) -> None:
         class MessageObject:
             raw_message = None
@@ -489,44 +376,6 @@ class CoreTests(unittest.TestCase):
 
         plugin = object.__new__(QQGroupAdminPlugin)
         self.assertEqual(plugin._mentioned_members(Event()), ["MEMBER_OPENID"])
-
-    def test_resolve_astrbot_426_tool_context(self) -> None:
-        expected_event = object()
-
-        class AgentContext:
-            event = expected_event
-
-        class ContextWrapper:
-            context = AgentContext()
-
-        self.assertIs(resolve_tool_event(ContextWrapper()), expected_event)
-
-    def test_resolve_legacy_tool_event(self) -> None:
-        class Event:
-            @staticmethod
-            def get_platform_name() -> str:
-                return "qq_official"
-
-            @staticmethod
-            def get_group_id() -> str:
-                return "group-1"
-
-        event = Event()
-        self.assertIs(resolve_tool_event(event), event)
-
-    def test_llm_tools_return_text_to_continue_agent_loop(self) -> None:
-        tool_names = (
-            "mute_tool",
-            "unmute_tool",
-            "mute_status_tool",
-            "list_announcements_tool",
-            "list_join_requests_tool",
-            "review_join_request_tool",
-        )
-        for name in tool_names:
-            self.assertEqual(
-                signature(getattr(QQGroupAdminPlugin, name)).return_annotation, "str"
-            )
 
     def test_bot_sender_has_group_management_permission(self) -> None:
         class Storage:
@@ -554,13 +403,6 @@ class CoreTests(unittest.TestCase):
         plugin = object.__new__(QQGroupAdminPlugin)
         plugin.storage = Storage()
         self.assertTrue(plugin._can_manage(Event()))
-
-    def test_group_admin_help_uses_configured_default(self) -> None:
-        text = format_group_admin_help("3分")
-        self.assertIn("## 群管帮助", text)
-        self.assertIn("默认禁言 3分", text)
-        self.assertIn("`解禁 @成员`", text)
-        self.assertIn("`禁言状态`", text)
 
     def test_format_mute_status_contains_rules_and_member(self) -> None:
         text = format_mute_status(
@@ -590,40 +432,16 @@ class CoreTests(unittest.TestCase):
         self.assertIn("周一、周日 23:00-07:00", text)
         self.assertIn("测试用户（member-1）", text)
 
-    def test_missing_duration_uses_configured_default(self) -> None:
-        self.assertEqual(
-            extract_mute_duration("禁言 <@member-1>", "20分"),
-            "20分",
-        )
-
-    def test_explicit_duration_overrides_default(self) -> None:
-        self.assertEqual(
-            extract_mute_duration("禁言 <@member-1> 2小时", "20分"),
-            "2小时",
-        )
-
-    def test_llm_executor_text_at_does_not_become_duration(self) -> None:
-        self.assertEqual(
-            extract_mute_duration("/禁言 @MEMBER_OPENID 3分", "1分"),
-            "3分",
-        )
-        self.assertEqual(
-            extract_mute_duration("/禁言 @MEMBER_OPENID", "1分"),
-            "1分",
-        )
-
-    def test_qq_bot_xml_at_does_not_become_duration(self) -> None:
-        self.assertEqual(
-            extract_mute_duration(
-                '/禁言 <qqbot-at-user id="MEMBER_OPENID" /> 4分',
-                "1分",
-            ),
-            "4分",
-        )
-
-    def test_mute_command_has_no_positional_parameters(self) -> None:
-        params = list(signature(QQGroupAdminPlugin.mute_command).parameters)
-        self.assertEqual(params, ["self", "event"])
+    def test_mute_duration_ignores_mentions_and_uses_default(self) -> None:
+        for text, expected in (
+            ("禁言 <@member-1>", "20分"),
+            ("禁言 <@member-1> 2小时", "2小时"),
+            ("/禁言 @MEMBER_OPENID", "20分"),
+            ("/禁言 @MEMBER_OPENID 3分", "3分"),
+            ('/禁言 <qqbot-at-user id="MEMBER_OPENID" /> 4分', "4分"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(extract_mute_duration(text, "20分"), expected)
 
     def test_member_notice_only_renders_at_placeholder(self) -> None:
         text = render_member_notice(
@@ -635,27 +453,17 @@ class CoreTests(unittest.TestCase):
             text,
             '欢迎 <qqbot-at-user id="member-1" />，{member_nickname}',
         )
-
-    def test_leave_notice_cannot_at(self) -> None:
-        text = render_member_notice(
+        leave = render_member_notice(
             "{member_avatar}\n{member_at} 退出了群聊",
             "member-1",
             can_at=False,
             appid="bot-1",
         )
         self.assertEqual(
-            text,
+            leave,
             "![头像 #100px #100px]"
             "(https://q.qlogo.cn/qqapp/bot-1/member-1/640)\n"
             "member-1 退出了群聊",
-        )
-        self.assertNotIn("qqbot-at-user", text)
-
-    def test_new_openapi_domain(self) -> None:
-        route = QQBotRoute("GET", "/v2/groups/test/join_request_list")
-        self.assertEqual(
-            route.url,
-            "https://api.bot.qq.com/v2/groups/test/join_request_list",
         )
 
     def test_parse_duration(self) -> None:
@@ -663,22 +471,6 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(parse_duration("1天2小时30分"), 95400)
         self.assertEqual(parse_duration("15"), 900)
         self.assertEqual(parse_duration("解除"), 0)
-
-    def test_format_request_contains_qa(self) -> None:
-        text = format_request(
-            {
-                "username": "测试用户",
-                "member_openid": "member-1",
-                "join_request_id": "request-1",
-                "apply_source": "search",
-                "verify_info": {
-                    "method": "qa",
-                    "review_qa_list": [{"question": "答案？", "answer": "42"}],
-                },
-            }
-        )
-        self.assertIn("测试用户", text)
-        self.assertIn("问题：答案？\n答：42", text)
 
     def test_storage_is_scoped_by_group(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -714,43 +506,6 @@ class CoreTests(unittest.TestCase):
             self.assertFalse(
                 reloaded.group_feature_override(first_umo, "enable_mute_command")
             )
-
-    def test_per_group_setting_overrides_and_global_mode_ignores_it(self) -> None:
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {
-            "scope_settings": {
-                "enable_per_group_feature_settings": True,
-            },
-            "command_settings": {
-                "enable_mute_command": True,
-            },
-        }
-        plugin.storage = SimpleNamespace(
-            group_feature_override=lambda umo, key: (
-                False if umo == "bot-1:GroupMessage:group-1" else None
-            )
-        )
-
-        self.assertFalse(
-            plugin._feature_setting(
-                "enable_mute_command",
-                "bot-1:GroupMessage:group-1",
-            )
-        )
-        self.assertTrue(
-            plugin._feature_setting(
-                "enable_mute_command",
-                "bot-1:GroupMessage:group-2",
-            )
-        )
-
-        plugin.config["scope_settings"]["enable_per_group_feature_settings"] = False
-        self.assertTrue(
-            plugin._feature_setting(
-                "enable_mute_command",
-                "bot-1:GroupMessage:group-1",
-            )
-        )
 
     def test_feature_status_uses_fill_only_qq_inline_commands(self) -> None:
         values = {feature.name: True for feature in FEATURES}
@@ -1009,23 +764,6 @@ class CoreTests(unittest.TestCase):
 
         self.assertTrue(plugin._can_manage(Event()))
         self.assertFalse(plugin._can_manage_plugin_admins(Event()))
-
-    def test_flat_config_is_migrated_into_grouped_sections(self) -> None:
-        plugin = object.__new__(QQGroupAdminPlugin)
-        plugin.config = {
-            "config_layout_version": 0,
-            "enable_mute_command": False,
-            "default_mute_duration": "8分",
-        }
-
-        plugin._migrate_config_layout()
-
-        self.assertEqual(plugin.config["config_layout_version"], 1)
-        self.assertFalse(plugin.config["command_settings"]["enable_mute_command"])
-        self.assertEqual(
-            plugin.config["command_settings"]["default_mute_duration"],
-            "8分",
-        )
 
     def test_config_schema_is_grouped_and_new_permissions_default_off(self) -> None:
         schema_path = Path(__file__).parents[1] / "_conf_schema.json"

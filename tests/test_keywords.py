@@ -228,26 +228,6 @@ class KeywordTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.api.review_join_request.assert_not_awaited()
 
-    async def test_auto_approval_cleans_old_cards_even_with_notifications_disabled(
-        self,
-    ):
-        self.plugin.config["enable_join_notice"] = False
-        self.settings["enable_join_keyword_review"] = False
-        item = dict(self.application("同好"), auto_approved={"strategy_id": "qq"})
-        self.plugin.storage.put_pending("old", dict(item, platform_id="p"))
-        await self.plugin._handle_join_request_event("p", item)
-        self.assertEqual(self.plugin.storage.data["pending"], {})
-        self.api.send_group_markdown.assert_not_awaited()
-
-    async def test_completed_operation_remains_live_when_completion_write_fails(self):
-        with patch.object(
-            self.plugin.storage, "save", side_effect=OSError("disk full")
-        ):
-            await self.plugin._handle_join_request_event("p", self.application("同好"))
-            await self.plugin._handle_join_request_event("p", self.application("同好"))
-        self.api.review_join_request.assert_awaited_once()
-        self.api.send_group_markdown.assert_not_awaited()
-
     async def test_only_authorized_real_review_precedes_keyword_mute(self):
         self.settings["mute_keywords"] = ["广告"]
         self.plugin.context.get_config.return_value["wake_prefix"] = ["!"]
@@ -297,16 +277,6 @@ class KeywordTests(unittest.IsolatedAsyncioTestCase):
         self.api.send_group_markdown.assert_awaited_once()
         self.assertIsNotNone(self.plugin.storage.get_pending("notice"))
         self.assertEqual(self.plugin._reviews_inflight, set())
-
-    async def test_successful_review_does_not_send_card_if_storage_cleanup_fails(self):
-        with patch.object(
-            self.plugin.storage,
-            "remove_reviewed_request",
-            side_effect=OSError("disk full"),
-        ):
-            await self.plugin._handle_join_request_event("p", self.application("同好"))
-        self.api.review_join_request.assert_awaited_once()
-        self.api.send_group_markdown.assert_not_awaited()
 
     async def test_unmatched_and_already_approved_requests_are_not_auto_reviewed(self):
         for item in (

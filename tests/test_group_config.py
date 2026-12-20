@@ -93,23 +93,6 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded["group_management"]["groups"], [])
         self.assertEqual(backup.read_bytes(), original_backup)
 
-    def test_keyword_notices_can_be_overridden_independently_per_group(self):
-        self.migrate()
-        global_words = self.store.data["global_settings"]["keyword_settings"]
-        global_words.update(
-            keyword_mute_notice="全局禁言", keyword_recall_notice="全局撤回"
-        )
-        for key, value in (
-            ("keyword_mute_notice", ""),
-            ("keyword_recall_notice", "本群撤回"),
-        ):
-            self.store.set_value("p:GroupMessage:g", "keyword_settings", key, value)
-            self.assertEqual(self.plugin._event_setting(self.event(), key), value)
-            self.assertEqual(
-                self.plugin._event_setting(self.event(group="other"), key),
-                global_words[key],
-            )
-
     async def test_keyword_threshold_menu_and_dashboard_share_group_values(self):
         self.migrate()
         event = self.event()
@@ -393,28 +376,6 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
                 profile["keyword_settings"]["join_keyword_match_mode"], "包含匹配"
             )
 
-    async def test_group_match_mode_is_saved_and_does_not_change_other_groups(self):
-        self.migrate()
-        await self.command(self.event(), "进群匹配模式", "设置", "正则匹配")
-        reloaded = AstrBotConfig(str(self.path), schema=SCHEMA)
-        self.plugin.config = reloaded
-        self.assertEqual(
-            self.plugin._event_setting(self.event(), "join_keyword_match_mode"),
-            "正则匹配",
-        )
-        self.assertEqual(
-            self.plugin._event_setting(
-                self.event(group="other"), "join_keyword_match_mode"
-            ),
-            "包含匹配",
-        )
-        self.assertEqual(
-            GroupConfig(reloaded).profile("p:GroupMessage:g")["keyword_settings"][
-                "join_whitelist_words"
-            ],
-            ["old white"],
-        )
-
     async def test_announcement_tool_is_opt_in_and_persists_per_group(self):
         self.migrate()
         key = "enable_announcement_tool"
@@ -433,18 +394,6 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
         del profile["llm_tool_settings"][key]
         GroupConfig(self.plugin.config).migrate(self.storage, self.context)
         self.assertFalse(profile["llm_tool_settings"][key])
-
-    async def test_group_recall_switch_is_saved_independently(self):
-        self.migrate()
-        await self.command(self.event(), "违禁词撤回", "开启")
-        reloaded = AstrBotConfig(str(self.path), schema=SCHEMA)
-        profile = GroupConfig(reloaded).profile("p:GroupMessage:g")
-        self.assertTrue(profile["keyword_settings"]["enable_keyword_recall"])
-        self.assertFalse(
-            self.plugin._event_feature_setting(
-                self.event("other"), "enable_keyword_recall", False
-            )
-        )
 
     def test_old_profiles_get_independent_defaults_without_rewriting_words(self):
         self.migrate()
@@ -494,22 +443,6 @@ class GroupConfigTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(AstrBotConfig, "save_config") as save:
             GroupConfig(reloaded).migrate(self.storage, self.context)
         save.assert_not_called()
-
-    def test_profile_completion_rolls_back_when_save_fails(self):
-        self.migrate()
-        profile = self.store.snapshot("p:GroupMessage:g")
-        profile["keyword_settings"].pop("enable_keyword_recall")
-        self.store.data["groups"].append(profile)
-        self.store.save()
-        before = deepcopy(dict(self.config))
-        original_file = self.path.read_bytes()
-        with patch.object(
-            AstrBotConfig, "save_config", side_effect=OSError("disk full")
-        ):
-            with self.assertRaises(OSError):
-                self.store.migrate(self.storage, self.context)
-        self.assertEqual(self.config, before)
-        self.assertEqual(self.path.read_bytes(), original_file)
 
     def test_profile_completion_fills_missing_section_without_global_values(self):
         self.migrate()

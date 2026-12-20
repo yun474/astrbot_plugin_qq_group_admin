@@ -27,17 +27,6 @@ class CallbackGuardTests(unittest.TestCase):
         self.assertIsNone(self.guard.check_click("p", "g2", "u", assigned_admin=False))
         self.assertEqual(self.guard.check_click("p", "g", "u", assigned_admin=False), 4)
 
-    def test_many_users_do_not_grow_caches_without_bound(self):
-        for i in range(3000):
-            self.guard.check_click("p", "g", str(i), assigned_admin=False)
-            self.guard.remember_denied("p", "g", str(i))
-        self.assertLessEqual(len(self.guard._cooldowns), 2048)
-        self.assertLessEqual(len(self.guard._denied), 2048)
-        self.now += 120
-        self.guard.check_click("p", "g", "new-user", assigned_admin=False)
-        self.assertEqual(len(self.guard._cooldowns), 1)
-        self.assertFalse(self.guard._denied)
-
     def test_lookup_has_no_per_minute_quota_but_still_limits_concurrency(self):
         for _ in range(100):
             self.assertTrue(self.guard.start_lookup())

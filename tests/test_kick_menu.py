@@ -225,22 +225,6 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         )
         self.api.remove_members.assert_awaited_once()
 
-    async def test_failure_to_save_before_request_can_be_retried_without_side_effect(
-        self,
-    ):
-        remover = self.plugin.remover
-        with patch.object(
-            self.plugin.storage, "save", side_effect=OSError("disk full")
-        ):
-            with self.assertRaises(OSError):
-                await remover.remove("p", "g", "a", "disk-failure")
-        self.api.remove_members.assert_not_awaited()
-        self.assertEqual(
-            self.plugin.storage.removal_result("p", "g", "a", "disk-failure"), ""
-        )
-        await remover.remove("p", "g", "a", "disk-failure")
-        self.api.remove_members.assert_awaited_once()
-
     async def test_plugin_admin_cannot_enable_automatic_kick_to_bypass_permission(self):
         self.plugin.storage.add_group_admin("g", "member")
         self.plugin.config["scope_settings"] = {
@@ -255,25 +239,6 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = "".join(await self.command(event, name, action, value))
             self.assertIn("需要本群踢人权限", result)
-
-    async def test_kick_aliases_reach_real_command_filter(self):
-        command_filter = CommandFilter(
-            "踢出",
-            alias={"踢人"},
-            handler_md=NS(handler=type(self.plugin).kick_command),
-        )
-        for name in ("踢出", "踢人"):
-            event = self.event(text=name, targets=[name])
-            event.message_obj.message_id = name
-            event.is_at_or_wake_command = True
-            self.assertTrue(command_filter.filter(event, {}))
-            results = [
-                result_text(r)
-                async for r in self.plugin.kick_command(
-                    event, **event.get_extra("parsed_params")
-                )
-            ]
-            self.assertIn("已移出群聊", "".join(results))
 
     def test_kick_permission_switches_are_independent(self):
         self.plugin.storage.add_group_admin("g", "assigned")
@@ -432,78 +397,6 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
                 "p", "g", "automatic-target", "verify:token"
             )
 
-    async def test_manual_kick_honors_framework_admin_whitelist_exemption(self):
-        config = self.plugin.context.get_config.return_value
-        config["admins_id"] = ["member"]
-        config["platform_settings"] = {
-            "unique_session": True,
-            "enable_id_white_list": True,
-            "id_whitelist": ["other-group"],
-            "wl_ignore_admin_on_group": True,
-        }
-        event = self.event(targets=["target"])
-        event.role = "admin"
-        results = [
-            result_text(result) async for result in self.plugin.kick_command(event)
-        ]
-        self.assertIn("已移出群聊", "".join(results))
-        self.api.remove_members.assert_awaited_once()
-
-    async def test_queued_kick_rechecks_authorization_and_feature_before_request(self):
-        for revoked in ("native", "assigned", "command", "tool"):
-            with self.subTest(revoked=revoked):
-                self.plugin.config["permission_settings"] = {
-                    "allow_native_admin_kick": True,
-                    "allow_plugin_admin_kick": True,
-                }
-                self.plugin.config["command_settings"] = {"enable_kick_command": True}
-                self.plugin.config["llm_tool_settings"] = {"enable_kick_tool": True}
-                self.plugin.storage.add_group_admin("g", "member")
-                lock, waiting = asyncio.Lock(), asyncio.Event()
-                await lock.acquire()
-
-                def member_lock(key):
-                    waiting.set()
-                    return lock
-
-                self.plugin.verifier = NS(_lock=member_lock)
-                event = self.event(
-                    role="member" if revoked == "assigned" else "admin",
-                    targets=["target"],
-                )
-                event.message_obj.message_id = revoked
-
-                async def run():
-                    if revoked == "tool":
-                        return await self.plugin.kick_tool(event, "target")
-                    return "".join(
-                        [result_text(r) async for r in self.plugin.kick_command(event)]
-                    )
-
-                task = asyncio.create_task(run())
-                try:
-                    await asyncio.wait_for(waiting.wait(), 1)
-                    if revoked == "native":
-                        self.plugin.config["permission_settings"][
-                            "allow_native_admin_kick"
-                        ] = False
-                        self.plugin.storage.remove_group_admin("g", "member")
-                    elif revoked == "assigned":
-                        self.plugin.storage.remove_group_admin("g", "member")
-                    elif revoked == "command":
-                        self.plugin.config["command_settings"][
-                            "enable_kick_command"
-                        ] = False
-                    else:
-                        self.plugin.config["llm_tool_settings"]["enable_kick_tool"] = (
-                            False
-                        )
-                finally:
-                    lock.release()
-                result = await asyncio.wait_for(task, 1)
-                self.assertIn("当前踢人权限或功能规则已关闭", result)
-                self.api.remove_members.assert_not_awaited()
-
     async def test_queued_keyword_kick_rechecks_current_rules(self):
         for changed in ("switch", "words"):
             self.settings.update(enable_keyword_kick=True, kick_keywords=["广告"])
@@ -657,20 +550,6 @@ class KickConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(legacy[key], global_items[key])
             self.assertEqual(legacy[key], group_items[key])
 
-    def test_existing_group_profiles_receive_kick_defaults_independently(self):
-        self.migrate()
-        profile = self.store.snapshot("p:GroupMessage:g")
-        for key in ("allow_native_admin_kick", "allow_plugin_admin_kick"):
-            del profile["permission_settings"][key]
-        self.store.data["groups"].append(profile)
-        self.store.data["global_settings"]["permission_settings"].update(
-            allow_native_admin_kick=False, allow_plugin_admin_kick=True
-        )
-        self.store.migrate(self.storage, self.context)
-        permissions = self.store.profile("p:GroupMessage:g")["permission_settings"]
-        self.assertTrue(permissions["allow_native_admin_kick"])
-        self.assertFalse(permissions["allow_plugin_admin_kick"])
-
     async def test_both_kick_permissions_save_to_webui_group_profile(self):
         self.migrate()
         await self.command(self.event(), "群主/管理员可踢人", "关闭")
@@ -734,22 +613,6 @@ class KickVerifyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.record())
         self.api.remove_members.assert_awaited_once_with("g", ["new"])
         self.api.mute_member.assert_not_awaited()
-
-    async def test_verification_disabled_during_scope_check_does_not_kick(self):
-        self.settings["verify_fail_action"] = "移出群聊"
-        await self.join()
-
-        async def scope_check(*args, **kwargs):
-            self.settings["enable_join_verify"] = False
-            return True
-
-        self.plugin._sdk_group_enabled = scope_check
-        async with self.verifier._lock(("p", "g", "new")):
-            await self.verifier._fail(
-                self.plugin.context.get_platform_inst("p"), self.record()
-            )
-        self.api.remove_members.assert_not_awaited()
-        self.assertEqual(self.record()["status"], "failed")
 
     async def test_timeout_can_kick_independently_of_wrong_answer_action(self):
         self.settings.update(

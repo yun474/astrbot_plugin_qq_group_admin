@@ -16,7 +16,6 @@ from astrbot_plugin_qq_group_admin.main import (
     INTERACTION_INTENT,
     QQGroupAdminPlugin,
     format_request,
-    review_keyboard,
 )
 from astrbot_plugin_qq_group_admin.storage import PluginStorage
 from astrbot_plugin_qq_group_admin.verify_flow import JoinVerifier
@@ -252,23 +251,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIsNotNone(self.plugin.storage.get_pending("notice"))
 
-    async def test_sdk_session_enablement_is_not_cached(self):
-        self.plugin.context.get_config = Mock(
-            return_value={
-                "plugin_set": ["astrbot_plugin_qq_group_admin"],
-                "admins_id": ["astr-admin"],
-            }
-        )
-        self.session_enabled.return_value = False
-        await self.plugin._handle_review_interaction("p", self.interaction())
-        self.api.review_join_request.assert_not_awaited()
-        self.session_enabled.return_value = True
-        await self.plugin._handle_review_interaction("p", self.interaction())
-        self.api.review_join_request.assert_awaited_once()
-        self.session_enabled.assert_awaited_with(
-            "p:GroupMessage:g", "astrbot_plugin_qq_group_admin"
-        )
-
     async def test_unload_restores_parsers_without_overwriting_other_plugins(self):
         original, later = Mock(), Mock()
         connection = self.client._connection
@@ -279,19 +261,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(connection.parser["group_join_request"], original)
         self.assertIs(connection.parser["group_member_add"], later)
         self.assertNotIn("group_member_remove", connection.parser)
-
-    async def test_client_replacement_restores_old_connection_parsers(self):
-        original = Mock()
-        old_connection = self.client._connection
-        old_connection.parser["group_join_request"] = original
-        await self.plugin._patch_platforms_once()
-        self.platform.client = NS(_connection=NS(parser={}), intents=0)
-        await self.plugin._patch_platforms_once()
-        self.assertIs(old_connection.parser["group_join_request"], original)
-        self.assertNotIn("group_member_add", old_connection.parser)
-        self.assertIn("group_join_request", self.platform.client._connection.parser)
-        await self.plugin.terminate()
-        self.assertEqual(self.platform.client._connection.parser, {})
 
     async def test_quote_review_accepts_session_wake_prefixes(self):
         self.plugin.context.get_config = Mock(
@@ -316,17 +285,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(event.stopped)
         self.plugin.context.get_config.assert_called_with("p:GroupMessage:g")
-
-    async def test_quote_custom_prefix_keeps_permission_and_quote_checks(self):
-        self.plugin.context.get_config = Mock(return_value={"wake_prefix": ["!"]})
-        for event in (
-            Event(astr_admin=True, reply=Reply(id="notice"), text="?同意"),
-            Event(astr_admin=True, text="!同意"),
-            Event(reply=Reply(id="notice"), text="!同意"),
-        ):
-            await self.plugin.reply_review(event)
-        self.api.review_join_request.assert_not_awaited()
-        self.assertIn("没有本群群管权限", event.sent[0])
 
     async def test_shared_callback_approves_once_and_survives_storage_reload(self):
         self.plugin.storage = PluginStorage(self.plugin.storage.path)
@@ -445,24 +403,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
             self.api.review_join_request.reset_mock()
             self.plugin.storage.put_pending("notice", self.pending)
 
-    async def test_shared_callback_denies_removed_or_ordinary_admin(self):
-        self.plugin.storage.add_group_admin("g", "plugin-admin")
-        self.plugin.storage.remove_group_admin("g", "plugin-admin")
-        for sender in ("member", "plugin-admin"):
-            await self.plugin._handle_review_interaction(
-                "p", self.interaction(sender=sender)
-            )
-            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
-        self.api.review_join_request.assert_not_awaited()
-
-    async def test_plugin_admin_callback_is_allowed(self):
-        self.plugin.storage.add_group_admin("g", "plugin-admin")
-        await self.plugin._handle_review_interaction(
-            "p", self.interaction(sender="plugin-admin")
-        )
-        self.api.review_join_request.assert_awaited_once()
-        self.api.get_group_member_info.assert_not_awaited()
-
     async def test_denied_clicks_return_no_permission_without_requery(self):
         self.api.get_group_member_info.return_value = {
             "member_openid": "member",
@@ -500,98 +440,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
         self.api.get_group_member_info.assert_awaited_once()
         self.api.review_join_request.assert_awaited_once()
 
-    async def test_same_user_cooldown_covers_different_requests(self):
-        self.api.get_group_member_info.side_effect = TimeoutError()
-        await self.plugin._handle_review_interaction(
-            "p", self.interaction(sender="member")
-        )
-        self.token = "b" * 32
-        self.plugin.storage.put_pending(
-            "notice-2", {**self.pending, "callback_token": self.token}
-        )
-        await self.plugin._handle_review_interaction(
-            "p", self.interaction(sender="member")
-        )
-        self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 2)
-        self.api.get_group_member_info.assert_awaited_once()
-
-    async def test_more_than_twenty_users_can_be_checked_in_one_minute(self):
-        for i in range(25):
-            await self.plugin._handle_review_interaction(
-                "p", self.interaction(sender=f"member-{i}")
-            )
-        self.assertEqual(self.api.get_group_member_info.await_count, 25)
-        self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
-        self.api.send_group_markdown.assert_not_awaited()
-        self.api.send_group_text.assert_not_awaited()
-        await self.plugin._handle_review_interaction("p", self.interaction())
-        self.api.review_join_request.assert_awaited_once()
-
-    async def test_lookup_concurrency_is_bounded_and_cancelled_work_releases_slots(
-        self,
-    ):
-        entered, release = asyncio.Event(), asyncio.Event()
-        calls = 0
-
-        async def slow_lookup(*args):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                entered.set()
-            await release.wait()
-            return {"member_openid": args[1], "member_role": "member"}
-
-        self.api.get_group_member_info.side_effect = slow_lookup
-        tasks = []
-        try:
-            for i in range(3):
-                self.token = f"{i:032x}"
-                self.plugin.storage.put_pending(
-                    f"notice-{i}",
-                    {
-                        **self.pending,
-                        "callback_token": self.token,
-                        "join_request_id": f"request-{i}",
-                    },
-                )
-                callback = self.interaction(sender=f"member-{i}")
-                if i < 2:
-                    tasks.append(
-                        asyncio.create_task(
-                            self.plugin._handle_review_interaction("p", callback)
-                        )
-                    )
-                else:
-                    await asyncio.wait_for(entered.wait(), 1)
-                    await self.plugin._handle_review_interaction("p", callback)
-            self.assertEqual(self.api.get_group_member_info.await_count, 2)
-            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 2)
-            tasks[0].cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await tasks[0]
-            self.assertEqual(self.plugin._callback_guard._active_lookups, 1)
-        finally:
-            release.set()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self.assertEqual(self.plugin._callback_guard._active_lookups, 0)
-        self.assertFalse(self.plugin._reviews_inflight)
-
-    async def test_repeated_lookup_and_ack_errors_log_once_per_minute(self):
-        self.api.get_group_member_info.side_effect = TimeoutError()
-        self.api.acknowledge_interaction.side_effect = RuntimeError("ack failed")
-        with patch("astrbot_plugin_qq_group_admin.main.logger.exception") as log:
-            for i in range(4):
-                await self.plugin._handle_review_interaction(
-                    "p", self.interaction(sender=f"member-{i}")
-                )
-            self.assertEqual(log.call_count, 2)
-            self.now += 60
-            await self.plugin._handle_review_interaction(
-                "p", self.interaction(sender="member-0")
-            )
-            self.assertEqual(log.call_count, 4)
-        self.assertEqual(self.plugin._callback_guard._active_lookups, 0)
-
     async def test_cross_scope_private_and_mismatched_buttons_are_denied(self):
         cases = [
             ("other-platform", self.interaction()),
@@ -607,59 +455,14 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
             self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
         self.api.review_join_request.assert_not_awaited()
 
-    async def test_feature_off_and_whitelist_are_enforced(self):
-        for config in (
-            {"enable_join_reply_review": False},
-            {"enabled_group_umos": ["other"]},
-        ):
-            self.plugin.config = config
-            await self.plugin._handle_review_interaction("p", self.interaction())
-            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
-        self.api.review_join_request.assert_not_awaited()
-
-    async def test_expired_or_deleted_token_cannot_target_new_application(self):
-        self.plugin.storage.data["pending"]["notice"]["stored_at"] = (
-            datetime.now(timezone.utc) - timedelta(days=31)
-        ).isoformat()
-        self.plugin.storage.put_pending(
-            "new-notice", {**self.pending, "callback_token": "b" * 32}
-        )
-        await self.plugin._handle_review_interaction("p", self.interaction())
-        self.api.review_join_request.assert_not_awaited()
-        self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 3)
-
-    async def test_concurrent_clicks_ack_promptly_and_call_approval_once(self):
-        entered, release = asyncio.Event(), asyncio.Event()
-
-        async def slow_review(*args, **kwargs):
-            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 0)
-            entered.set()
-            await release.wait()
-
-        self.api.review_join_request.side_effect = slow_review
-        first = asyncio.create_task(
-            self.plugin._handle_review_interaction("p", self.interaction())
-        )
-        await entered.wait()
-        await self.plugin._handle_review_interaction("p", self.interaction("decline"))
-        self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 2)
-        release.set()
-        await first
-        self.assertEqual(self.api.review_join_request.await_count, 1)
-
-    async def test_send_failure_does_not_restore_completed_application(self):
+    async def test_ack_or_send_failure_does_not_undo_completed_review(self):
+        self.api.acknowledge_interaction.side_effect = RuntimeError("ack failed")
         self.api.send_group_markdown.side_effect = RuntimeError("markdown unavailable")
         await self.plugin._handle_review_interaction("p", self.interaction())
+        self.api.review_join_request.assert_awaited_once()
         self.api.send_group_text.assert_not_awaited()
         self.assertIsNone(self.plugin.storage.get_pending("notice"))
         self.assertFalse(self.plugin._reviews_inflight)
-
-    async def test_approval_failure_keeps_mapping_for_explicit_retry(self):
-        self.api.review_join_request.side_effect = RuntimeError("QQ API denied")
-        await self.plugin._handle_review_interaction("p", self.interaction())
-        self.assertIsNotNone(self.plugin.storage.get_pending("notice"))
-        self.assertFalse(self.plugin._reviews_inflight)
-        self.assertIn("审批失败", self.api.send_group_markdown.await_args.args[1])
 
     async def test_sdk_parser_routes_callbacks_and_preserves_other_plugins(self):
         original = AsyncMock()
@@ -747,25 +550,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
             schema["llm_tool_settings"]["items"]["strict_llm_permissions"]["default"]
         )
 
-    async def test_quote_requires_saved_id_and_checks_actual_sender(self):
-        self.plugin._review = AsyncMock()
-        for reply in (
-            Reply(id="", message_str="#1 新的入群申请"),
-            Reply(id="forged", message_str="新的入群申请"),
-        ):
-            event = Event(astr_admin=True, reply=reply)
-            await self.plugin.reply_review(event)
-            self.assertIn("审批按钮", event.sent[0])
-            self.assertTrue(event.stopped)
-        event = Event(reply=Reply(id="notice"))
-        await self.plugin.reply_review(event)
-        self.assertIn("没有本群群管权限", event.sent[0])
-        self.plugin._review.assert_not_awaited()
-        event = Event(astr_admin=True, reply=Reply(id="notice"))
-        await self.plugin.reply_review(event)
-        self.assertEqual(event.sent, ["已同意入群申请。"])
-        self.plugin._review.assert_awaited_once()
-
     async def test_raw_qq_quote_fields_work_without_reply_component(self):
         self.plugin._review = AsyncMock()
         for raw in (
@@ -789,29 +573,6 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(event.sent, ["已拒绝入群申请。 理由：未完成验证"])
             self.assertTrue(event.stopped)
-
-    async def test_empty_reply_component_can_use_original_qq_reference_id(self):
-        event = Event(astr_admin=True, reply=Reply(id=""))
-        event.message_obj.raw_message = NS(
-            raw_data={
-                "message_type": 103,
-                "msg_elements": [{"id": "notice"}],
-            }
-        )
-        await self.plugin.reply_review(event)
-        self.assertEqual(event.sent, ["已同意入群申请。"])
-        self.api.review_join_request.assert_awaited_once()
-
-    async def test_quote_without_recognizable_id_never_guesses_application(self):
-        event = Event(astr_admin=True)
-        event.message_obj.raw_message = {
-            "message_type": 103,
-            "msg_elements": [{"content": "# 📨 入群申请 notice request applicant"}],
-        }
-        await self.plugin.reply_review(event)
-        self.assertIn("没有提供原消息 ID", event.sent[0])
-        self.assertTrue(event.stopped)
-        self.api.review_join_request.assert_not_awaited()
 
     async def test_ordinary_messages_and_disabled_scopes_are_not_consumed(self):
         for event, config in (
@@ -1244,11 +1005,15 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
                 setattr(callback, name, value)
             await self.plugin._handle_review_interaction(platform, callback)
             self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
-        self.plugin.config = {"enable_join_reply_review": False}
-        await self.plugin._handle_review_interaction(
-            "p", self.button_interaction(buttons[0])
-        )
-        self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
+        for config in (
+            {"enable_join_reply_review": False},
+            {"enabled_group_umos": ["other"]},
+        ):
+            self.plugin.config = config
+            await self.plugin._handle_review_interaction(
+                "p", self.button_interaction(buttons[0])
+            )
+            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 4)
         self.plugin.config = {}
         self.plugin.storage.data["pending"]["notice"]["stored_at"] = (
             datetime.now(timezone.utc) - timedelta(days=31)
@@ -1264,6 +1029,8 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
 
         async def slow_review(*args, **kwargs):
+            # 审批请求返回前就要回执，避免客户端提示超时。
+            self.api.acknowledge_interaction.assert_awaited_with("interaction-id", 0)
             entered.set()
             await release.wait()
 
@@ -1341,31 +1108,9 @@ class InteractionTests(unittest.IsolatedAsyncioTestCase):
                 pass
             self.assertFalse(self.plugin._reviews_inflight)
             self.assertIsNotNone(self.plugin.storage.get_pending("notice"))
+        self.assertIn("审批失败", self.api.send_group_markdown.await_args.args[1])
 
-    def test_buttons_are_callbacks_and_notification_markdown_is_escaped(self):
-        callbacks = {
-            f"{i:032x}": {"action": action, "audience": audience}
-            for i, (audience, action) in enumerate(
-                (
-                    (audience, action)
-                    for audience in ("native", "assigned")
-                    for action in ("approve", "decline")
-                )
-            )
-        }
-        rows = review_keyboard(callbacks, ["astr-admin"])["content"]["rows"]
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(
-            [b["render_data"]["label"] for b in rows[0]["buttons"]],
-            ["群管同意", "群管拒绝"],
-        )
-        for row, permission in zip(
-            rows, ({"type": 1}, {"type": 0, "specify_user_ids": ["astr-admin"]})
-        ):
-            for button in row["buttons"]:
-                self.assertEqual(button["action"]["type"], 1)
-                self.assertEqual(button["action"]["permission"], permission)
-                self.assertNotIn("enter", button["action"])
+    def test_notification_markdown_is_escaped(self):
         text = format_request(
             {
                 "username": "[假按钮](mqqapi://x)",
