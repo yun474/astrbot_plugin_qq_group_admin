@@ -11,6 +11,7 @@ import re
 
 from astrbot.api.message_components import At, Plain
 from astrbot.core.star.filter.command import CommandFilter
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot_plugin_qq_group_admin.api import QQGroupManageAPI
 from astrbot_plugin_qq_group_admin.group_config import GroupConfig, SCHEMA
 from astrbot_plugin_qq_group_admin.member_removal import MemberRemover
@@ -63,16 +64,19 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
         home = "".join(await self.command(self.event()))
         paragraphs = home.split("\n\n")
         self.assertEqual(paragraphs[0], "## 群管功能")
-        self.assertEqual(len(paragraphs), 7)
+        self.assertEqual(len(paragraphs), 9)
         for row, (label, description) in zip(
-            paragraphs[1:-1], PAGES.items(), strict=True
+            paragraphs[1:-3], PAGES.items(), strict=True
         ):
             self.assertTrue(row.startswith(f"[{label}]("))
             self.assertTrue(row.endswith(description))
             self.assertNotIn("\n", row)
         self.assertEqual(
-            paragraphs[-1], "本群UMO：`p:GroupMessage:g`  \n> 当前配置：全局"
+            paragraphs[-3], "本群UMO：`p:GroupMessage:g`  \n> 当前配置：全局"
         )
+        self.assertEqual(paragraphs[-2], "***")
+        self.assertTrue(paragraphs[-1].startswith("[群管自检](mqqapi://"))
+        self.assertEqual(home.count("[群管自检]"), 1)
         self.assertNotIn("违禁词时长", home)
 
         for page in PAGES:
@@ -162,9 +166,27 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_home_blue_links_dispatch_to_category_pages(self):
         home = "".join(await self.command(self.event()))
+        self.api.get_bot_state = AsyncMock(return_value={"member_role": "admin"})
         for url in re.findall(r"\]\((mqqapi://[^)]+)\)", home):
             query = parse_qs(urlparse(url).query)
             self.assertEqual(query["enter"], ["false"])
+            if query["command"] == ["群管自检"]:
+                event = self.event(text="群管自检")
+                event.is_at_or_wake_command = True
+                handler = star_handlers_registry.get_handler_by_full_name(
+                    "astrbot_plugin_qq_group_admin.main_group_self_check"
+                )
+                self.assertFalse(handler.extras_configs.get("sub_command"))
+                (command_filter,) = handler.event_filters
+                self.assertIsInstance(command_filter, CommandFilter)
+                nested = self.event(text="群管功能 群管自检")
+                nested.is_at_or_wake_command = True
+                self.assertFalse(command_filter.filter(nested, {}))
+                self.assertTrue(command_filter.filter(event, {}))
+                result = [r async for r in self.plugin.group_self_check(event)]
+                self.assertTrue(result[0].use_markdown_)
+                self.assertIn("管理员", result_text(result[0]))
+                continue
             command, page = query["command"][0].split(maxsplit=1)
             self.assertEqual(command, "群管功能")
             event = self.event(text=query["command"][0])
@@ -185,6 +207,7 @@ class KickMenuTests(unittest.IsolatedAsyncioTestCase):
                     part.text for part in results[0].chain if isinstance(part, Plain)
                 ),
             )
+        self.api.get_bot_state.assert_awaited_once_with("g")
 
     async def test_successful_old_command_does_not_clear_new_join_verification(self):
         event = self.event(targets=["a"])

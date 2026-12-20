@@ -199,6 +199,12 @@
                 "type": "bool",
                 "default": true
               },
+              "enable_announcement_tool": {
+                "description": "启用 LLM 群公告工具",
+                "type": "bool",
+                "default": false,
+                "hint": "允许模型读取当前群的公告、置顶公告和入群须知。需开通 QQ 群公告查询接口，受严格审查唤醒人权限设置约束。"
+              },
               "enable_join_list_tool": {
                 "description": "启用 LLM 入群申请列表工具",
                 "type": "bool",
@@ -697,6 +703,12 @@
                     "type": "bool",
                     "default": true
                   },
+                  "enable_announcement_tool": {
+                    "description": "启用 LLM 群公告工具",
+                    "type": "bool",
+                    "default": false,
+                    "hint": "允许模型读取当前群的公告、置顶公告和入群须知。需开通 QQ 群公告查询接口，受严格审查唤醒人权限设置约束。"
+                  },
                   "enable_join_list_tool": {
                     "description": "启用 LLM 入群申请列表工具",
                     "type": "bool",
@@ -1170,6 +1182,12 @@
         "description": "启用 LLM 禁言状态查询工具",
         "type": "bool",
         "default": true
+      },
+      "enable_announcement_tool": {
+        "description": "启用 LLM 群公告工具",
+        "type": "bool",
+        "default": false,
+        "hint": "允许模型读取当前群的公告、置顶公告和入群须知。需开通 QQ 群公告查询接口，受严格审查唤醒人权限设置约束。"
       },
       "enable_join_list_tool": {
         "description": "启用 LLM 入群申请列表工具",

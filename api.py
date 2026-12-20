@@ -87,6 +87,22 @@ class QQGroupManageAPI:
             payload={"members": [member]},
         )
 
+    async def get_bot_state(self, group_openid: str) -> Any:
+        """查询当前机器人在指定群内的身份、消息设置与群主授权。"""
+        group_id = quote(group_openid, safe="")
+        return await self._request("GET", f"/v2/groups/{group_id}/bot_state")
+
+    async def list_announcements(
+        self, group_openid: str, *, cursor: str = "", limit: int = 10
+    ) -> Any:
+        """按游标读取群公告和入群须知，QQ 单页最多返回 50 条。"""
+        group_id = quote(group_openid, safe="")
+        return await self._request(
+            "GET",
+            f"/v2/groups/{group_id}/announces",
+            query={"cursor": cursor, "limit": max(1, min(limit, 50))},
+        )
+
     async def get_mute_status(self, group_openid: str) -> Any:
         group_id = quote(group_openid, safe="")
         return await self._request(
