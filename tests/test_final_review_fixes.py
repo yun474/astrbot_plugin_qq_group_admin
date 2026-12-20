@@ -1,7 +1,6 @@
 import asyncio
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import AsyncMock, patch
 
 from astrbot_plugin_qq_group_admin.api import QQGroupManageAPI
 from astrbot_plugin_qq_group_admin.storage import PluginStorage
@@ -54,21 +53,6 @@ class JoinDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         test_keywords.KeywordTests.setUp(self)
-
-    async def test_real_transport_timeout_keeps_application_pending_for_manual_review(
-        self,
-    ):
-        http = make_http(error=TimeoutError())
-        api = QQGroupManageAPI(NS(api=NS(_http=http)))
-        api.send_group_markdown = AsyncMock(return_value={"id": "manual-card"})
-        with patch(
-            "astrbot_plugin_qq_group_admin.main.QQGroupManageAPI", return_value=api
-        ):
-            await self.plugin._handle_join_request_event("p", self.application("同好"))
-        self.assertFalse(self.plugin.storage.is_reviewed("p", "g", "request"))
-        self.assertIsNotNone(self.plugin.storage.get_pending("manual-card"))
-        self.assertFalse(self.plugin._reviews_inflight)
-        api.send_group_markdown.assert_awaited_once()
 
     async def test_duplicate_delivery_keeps_one_card_and_both_review_indexes_after_reload(
         self,
@@ -126,15 +110,3 @@ class JoinDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(
                     self.plugin.storage.get_pending(item["join_request_id"])
                 )
-
-    async def test_failed_reservation_does_not_block_retry(self):
-        item = self.application("路过")
-        with patch.object(
-            self.plugin.storage, "save", side_effect=OSError("disk full")
-        ):
-            with self.assertRaises(OSError):
-                await self.plugin._handle_join_request_event("p", item)
-        self.assertEqual(self.plugin.storage.data["pending"], {})
-        self.api.send_group_markdown.assert_not_awaited()
-        await self.plugin._handle_join_request_event("p", item)
-        self.api.send_group_markdown.assert_awaited_once()

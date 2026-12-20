@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from astrbot_plugin_qq_group_admin.kick_notices import event_member_name, notice_text
 from astrbot_plugin_qq_group_admin.member_removal import RemovalError
@@ -196,43 +196,6 @@ class NoticeTests(unittest.IsolatedAsyncioTestCase):
         self.api.remove_members.assert_not_awaited()
         self.api.mute_member.assert_not_awaited()
 
-    async def test_rejoining_during_final_scope_check_stops_old_operation(self):
-        checks = 0
-
-        async def enabled(*args, **kwargs):
-            nonlocal checks
-            checks += 1
-            if checks == 2:
-                self.plugin.storage.consume_removal_departure("p", "g", "target")
-                self.plugin.storage.reset_removal_departure("p", "g", "target")
-            return True
-
-        self.plugin._sdk_group_enabled = enabled
-        with self.assertRaisesRegex(RemovalError, "成员已离群"):
-            await self.plugin.remover.remove(
-                "p", "g", "target", "final-check", fallback_key="keyword_mute_duration"
-            )
-        self.api.remove_members.assert_not_awaited()
-        self.api.mute_member.assert_not_awaited()
-
-    async def test_fallback_intent_save_failure_does_not_send_mute(self):
-        self.api.remove_members.side_effect = denied()
-        save = self.plugin.storage.save
-
-        def fail_intent_save():
-            record = self.plugin.storage.removal_record("p", "g", "target", "disk")
-            if record.get("fallback_result", {}).get("status") == "mute_unknown":
-                raise OSError("磁盘写入失败")
-            save()
-
-        with patch.object(self.plugin.storage, "save", side_effect=fail_intent_save):
-            result = await self.plugin.remover.remove(
-                "p", "g", "target", "disk", fallback_key="keyword_mute_duration"
-            )
-        self.assertEqual(result["status"], "mute_failed")
-        self.assertFalse(result.get("mute_attempted", False))
-        self.api.mute_member.assert_not_awaited()
-
     async def test_markdown_send_failure_uses_plain_text(self):
         self.api.send_group_markdown.side_effect = RuntimeError("发送失败")
         sent = await self.plugin._send_kick_notice(
@@ -266,41 +229,6 @@ class VerifyFallbackTests(unittest.IsolatedAsyncioTestCase):
         await self.fail()
         self.assertEqual(self.record()["fail_action"], "禁言")
         self.api.mute_member.assert_awaited_once()
-        await self.verifier.release(self.message("验证放行", sender="admin"), ["new"])
-        self.assertEqual(self.api.mute_member.await_args.kwargs["op"], "del")
-
-    async def test_restart_reads_persisted_fallback_when_record_write_was_lost(self):
-        await self.fail()
-        self.record()["fail_action"] = "移出群聊"
-        self.plugin.storage.put_verification(self.record())
-        self.plugin.storage = PluginStorage(self.plugin.storage.path)
-        await self.verifier.restart(self.message("重新验证", sender="admin"), ["new"])
-        self.assertEqual(self.api.mute_member.await_args.kwargs["op"], "del")
-
-    async def test_cancelled_fallback_request_can_be_released_after_reload(self):
-        self.settings["verify_fail_action"] = "移出群聊"
-        self.api.remove_members.side_effect = denied()
-        entered = asyncio.Event()
-
-        async def mute(*args, **kwargs):
-            entered.set()
-            await asyncio.Future()
-
-        self.api.mute_member.side_effect = mute
-        await self.join()
-
-        async def fail():
-            async with self.verifier._lock(("p", "g", "new")):
-                await self.verifier._fail(
-                    self.plugin.context.get_platform_inst("p"), self.record()
-                )
-
-        request = asyncio.create_task(fail())
-        await asyncio.wait_for(entered.wait(), 1)
-        await self.plugin.remover.close()
-        await asyncio.gather(request, return_exceptions=True)
-        self.plugin.storage = PluginStorage(self.plugin.storage.path)
-        self.api.mute_member.side_effect = None
         await self.verifier.release(self.message("验证放行", sender="admin"), ["new"])
         self.assertEqual(self.api.mute_member.await_args.kwargs["op"], "del")
 

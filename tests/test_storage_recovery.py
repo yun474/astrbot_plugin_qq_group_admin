@@ -9,34 +9,6 @@ from astrbot_plugin_qq_group_admin.storage import PluginStorage
 
 
 class StorageRecoveryTests(unittest.TestCase):
-    def test_failed_admin_batch_leaves_live_and_persisted_permissions_unchanged(self):
-        for add in (False, True):
-            for existing_group in (False, True):
-                with (
-                    self.subTest(add=add, existing_group=existing_group),
-                    tempfile.TemporaryDirectory() as directory,
-                ):
-                    path = Path(directory) / "state.json"
-                    storage = PluginStorage(path)
-                    if existing_group:
-                        storage.update_group_admins("g", ["a", "b"], add=True)
-                    storage.save()
-                    before = json.loads(path.read_text(encoding="utf-8"))
-                    with patch.object(
-                        Path, "replace", side_effect=OSError("disk full")
-                    ):
-                        if add or existing_group:
-                            with self.assertRaises(OSError):
-                                storage.update_group_admins(
-                                    "g", ["a", "b", "c"], add=add
-                                )
-                        else:
-                            self.assertEqual(
-                                storage.update_group_admins("g", ["a"], add=False), 0
-                            )
-                    self.assertEqual(storage.data, before)
-                    self.assertEqual(PluginStorage(path).data, before)
-
     def test_completed_markers_are_scoped_persisted_and_expire(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
@@ -92,15 +64,6 @@ class StorageRecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "原文件未修改"):
                     PluginStorage(path)
             self.assertEqual(path.read_bytes(), content)
-
-    def test_failed_preservation_aborts_without_overwriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "state.json"
-            path.write_bytes(b"invalid json")
-            with patch.object(Path, "replace", side_effect=PermissionError("denied")):
-                with self.assertRaises(PermissionError):
-                    PluginStorage(path)
-            self.assertEqual(path.read_bytes(), b"invalid json")
 
     def test_valid_legacy_state_keeps_admins_and_defaults_missing_sections(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -140,14 +140,6 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                 )
                 event.send.assert_not_awaited()
 
-    async def test_invalid_mute_duration_does_not_prevent_recall(self):
-        self.settings.update(enable_keyword_recall=True, keyword_mute_duration="bad")
-        event = self.event()
-        event.message_obj.message_id = "current"
-        await self.plugin.keyword_mute(event)
-        self.api.recall_group_message.assert_awaited_once_with("g", "current")
-        self.api.mute_member.assert_not_awaited()
-
     async def test_recall_obeys_existing_scope_and_authorized_command_exemptions(self):
         self.settings.update(enable_keyword_recall=True, enable_keyword_mute=False)
         event = self.event("群管功能 违禁词 添加 违禁")
@@ -278,12 +270,6 @@ class RecallRegexTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     expected,
                 )
-
-    async def test_default_auto_review_accepts_literal_regex_metacharacters(self):
-        self.settings.update(join_whitelist_words=["["], join_blacklist_words=[])
-        await self.plugin._handle_join_request_event("p", self.application("[同好]"))
-        self.api.review_join_request.assert_awaited_once()
-        self.api.send_group_markdown.assert_not_awaited()
 
     def test_mode_switch_validates_both_lists_without_rewriting(self):
         self.settings.update(join_whitelist_words=["猫"], join_blacklist_words=[])

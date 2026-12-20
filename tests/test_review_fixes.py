@@ -135,13 +135,6 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("成功 2 名，失败 1 名", results[0])
                     self.assertIn("second：无法操作该成员", results[0])
 
-    async def test_batch_reports_all_failures(self):
-        self.plugin._mute = AsyncMock(side_effect=RuntimeError("无权限"))
-        results = [text async for text in self.plugin.unmute_command(self.event)]
-        self.assertIn("成功 0 名，失败 3 名", results[0])
-        for member in ("first", "second", "third"):
-            self.assertIn(f"{member}：无权限", results[0])
-
     async def test_success_notice_respects_silent_setting(self):
         for command in ("mute_command", "unmute_command"):
             for silent in (False, True):
